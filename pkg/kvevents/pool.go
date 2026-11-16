@@ -464,6 +464,9 @@ func (p *Pool) processRawMessage(ctx context.Context, msg *RawMessage) {
 		span.SetAttributes(
 			semconv.LLMDKVCacheEventsPodID(podID),
 			semconv.LLMDKVCacheEventsEventCount(len(batch.Events)),
+			semconv.LLMDKVCacheEventsSequence(int64(msg.Sequence)), //#nosec G115 -- transport sequence attribution
+			semconv.LLMDKVCacheEventsSourceEndpoint(msg.SourceEndpoint),
+			semconv.LLMDKVCacheEventsBatchTimestamp(batch.Timestamp),
 		)
 	}
 
@@ -627,308 +630,383 @@ func (p *Pool) processEventBatch(ctx context.Context, batch *EventBatch, podIden
 	modelSeed := xxhash.Sum64String(modelName)
 
 	// Process each event in the batch
-	for _, genericEvent := range batch.Events {
-		switch ev := genericEvent.(type) {
-		case *BlockStoredEvent:
-			deviceTier := normalizeDeviceTier(ev.DeviceTier)
+	for eventIndex, genericEvent := range batch.Events {
+		p.processEvent(ctx, genericEvent, eventIndex, podIdentifier, modelName, modelSeed)
+	}
+}
 
-			// Scope for reference-counting this store against duplicate removes.
-			// Mirrors the index eviction identity (pod, tier, group); DP rank is
-			// the sentinel until PR #370 makes the index DP-aware.
-			storeScope := blockScope{
-				podIdentifier:    podIdentifier,
-				deviceTier:       deviceTier,
-				groupIdx:         groupIdxOrNoGroup(ev.GroupIdx),
-				dataParallelRank: noDataParallelRank,
-			}
+func (p *Pool) processEvent(ctx context.Context, genericEvent GenericEvent, eventIndex int,
+	podIdentifier, modelName string, modelSeed uint64,
+) {
+	debugLogger := log.FromContext(ctx).V(logging.DEBUG)
+	var eventSpan trace.Span
+	if p.tracer != nil && tracing.BlockLifecycleEnabled(trace.SpanFromContext(ctx)) {
+		ctx, eventSpan = tracing.Tracer(TracerScope).Start(ctx, semconv.LLMDKVCacheSpanBlockEvent)
+		defer eventSpan.End()
+		eventSpan.SetAttributes(
+			semconv.LLMDKVCacheLifecycleEventIndex(eventIndex),
+			semconv.LLMDKVCacheLifecyclePod(podIdentifier),
+		)
+		eventType := "unknown"
+		if genericEvent != nil {
+			eventType = string(genericEvent.Type())
+		}
+		eventSpan.SetAttributes(semconv.LLMDKVCacheLifecycleEventType(eventType))
+	}
+	switch ev := genericEvent.(type) {
+	case *BlockStoredEvent:
+		deviceTier := normalizeDeviceTier(ev.DeviceTier)
 
-			// Use LoRA name as model identifier if available, otherwise fall back to base model name.
-			effectiveModelName := modelName
-			if ev.LoraName != nil && *ev.LoraName != "" {
-				effectiveModelName = *ev.LoraName
-			}
+		// Scope for reference-counting this store against duplicate removes.
+		// Mirrors the index eviction identity (pod, tier, group); DP rank is
+		// the sentinel until PR #370 makes the index DP-aware.
+		storeScope := blockScope{
+			podIdentifier:    podIdentifier,
+			deviceTier:       deviceTier,
+			groupIdx:         groupIdxOrNoGroup(ev.GroupIdx),
+			dataParallelRank: noDataParallelRank,
+		}
 
-			// Create PodEntry for this specific event's device tier.
-			podEntries := []kvblock.PodEntry{{PodIdentifier: podIdentifier, DeviceTier: deviceTier}}
-			hasExplicitKind := ev.KVCacheSpecKind != ""
-			if ev.GroupIdx != nil {
-				g := kvblock.GroupID(*ev.GroupIdx)
-				if ev.KVCacheSpecKind == "" {
-					if meta, found := p.groupCatalog.Get(podIdentifier, g); found {
-						ev.KVCacheSpecKind = KVCacheSpecKind(meta.Kind)
-					}
+		// Use LoRA name as model identifier if available, otherwise fall back to base model name.
+		effectiveModelName := modelName
+		if ev.LoraName != nil && *ev.LoraName != "" {
+			effectiveModelName = *ev.LoraName
+		}
+
+		// Create PodEntry for this specific event's device tier.
+		podEntries := []kvblock.PodEntry{{PodIdentifier: podIdentifier, DeviceTier: deviceTier}}
+		hasExplicitKind := ev.KVCacheSpecKind != ""
+		if ev.GroupIdx != nil {
+			g := kvblock.GroupID(*ev.GroupIdx)
+			if ev.KVCacheSpecKind == "" {
+				if meta, found := p.groupCatalog.Get(podIdentifier, g); found {
+					ev.KVCacheSpecKind = KVCacheSpecKind(meta.Kind)
 				}
-				podEntries[0].HasGroup = true
-				podEntries[0].GroupIdx = g
 			}
-
-			digestible, reason := blockStoredEventDigestible(ev, p.tokenProcessor.BlockSize())
-			if ev.GroupIdx != nil && len(ev.Tokens) > 0 && ev.KVCacheSpecKind != "" &&
-				(digestible || reason == "unsupported_cache_kind") {
-				g := kvblock.GroupID(*ev.GroupIdx)
-				// A dense engine stream can use a different block size than the
-				// router. Prefer its larger geometry over auxiliary streams.
-				if meta, found := p.groupCatalog.Get(podIdentifier, g); found &&
-					meta.Kind == string(ev.KVCacheSpecKind) && meta.BlockSize > ev.BlockSize {
-					digestible, reason = false, "conflicting_block_size"
-				} else if hasExplicitKind {
-					p.groupCatalog.Learn(podIdentifier, g, kvblock.GroupMetadata{
-						Kind:              string(ev.KVCacheSpecKind),
-						BlockSize:         ev.BlockSize,
-						SlidingWindowSize: ev.KVCacheSpecSlidingWindowSize,
-					})
-				}
-			}
-			if !digestible {
-				metrics.KVEventStoresSkipped.WithLabelValues(cacheKindLabel(ev.KVCacheSpecKind), reason).Inc()
-				log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache store event",
-					"podIdentifier", podIdentifier,
-					"groupIdx", ev.GroupIdx,
-					"cacheKind", ev.KVCacheSpecKind,
-					"reason", reason,
-					"numTokens", len(ev.Tokens),
-					"numBlockHashes", len(ev.BlockHashes),
-					"blockSize", ev.BlockSize)
-				continue
-			}
-
-			if ev.LoraID != nil && (ev.LoraName == nil || *ev.LoraName == "") {
-				const reason = "unresolved_lora_adapter"
-				metrics.KVEventStoresSkipped.WithLabelValues(cacheKindLabel(ev.KVCacheSpecKind), reason).Inc()
-				log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache store event",
-					"podIdentifier", podIdentifier,
-					"groupIdx", ev.GroupIdx,
-					"cacheKind", ev.KVCacheSpecKind,
-					"loraID", *ev.LoraID,
-					"reason", reason,
-					"numTokens", len(ev.Tokens),
-					"numBlockHashes", len(ev.BlockHashes),
-					"blockSize", ev.BlockSize)
-				continue
-			}
-
-			engineKeys := make([]kvblock.BlockHash, len(ev.BlockHashes))
+			podEntries[0].HasGroup = true
+			podEntries[0].GroupIdx = g
+		}
+		if eventSpan != nil {
+			keys := make([]kvblock.BlockHash, len(ev.BlockHashes))
 			for i, hash := range ev.BlockHashes {
-				engineKeys[i] = namespacedEngineKey(modelSeed, hash)
+				keys[i] = namespacedEngineKey(modelSeed, hash)
 			}
-
-			parentRequestKey := kvblock.EmptyBlockHash
+			parent := ""
 			if ev.ParentHash != 0 {
-				parentEngineKey := namespacedEngineKey(modelSeed, ev.ParentHash)
-				key, err := p.index.GetRequestKey(ctx, parentEngineKey)
-				if err != nil {
-					// Engine blocks smaller than the canonical block that end mid
-					// canonical block yield no request key, so their hashes stay
-					// unmapped and a child naming one as parent cannot resolve it.
-					if subCanonicalStore(ev, p.tokenProcessor.BlockSize()) {
-						const reason = "unresolved_sub_canonical_parent"
-						metrics.KVEventStoresSkipped.WithLabelValues(cacheKindLabel(ev.KVCacheSpecKind), reason).Inc()
-						log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache store event",
-							"podIdentifier", podIdentifier,
-							"groupIdx", ev.GroupIdx,
-							"cacheKind", ev.KVCacheSpecKind,
-							"reason", reason,
-							"parentHash", ev.ParentHash,
-							"parentEngineKey", parentEngineKey,
-							"numTokens", len(ev.Tokens),
-							"numBlockHashes", len(ev.BlockHashes),
-							"blockSize", ev.BlockSize)
-						continue
-					}
-					debugLogger.Error(err, "Failed to get request key for parent block",
-						"parentHash", ev.ParentHash,
-						"parentEngineKey", parentEngineKey,
-						"effectiveModelName", effectiveModelName,
+				parent = namespacedEngineKey(modelSeed, ev.ParentHash).String()
+			}
+			kvblock.TraceBlockKeys(ctx, "store_received", kvblock.EngineKey, keys, podEntries,
+				semconv.LLMDKVCacheLifecycleParentEngineKey(parent))
+		}
+
+		digestible, reason := blockStoredEventDigestible(ev, p.tokenProcessor.BlockSize())
+		if ev.GroupIdx != nil && len(ev.Tokens) > 0 && ev.KVCacheSpecKind != "" &&
+			(digestible || reason == "unsupported_cache_kind") {
+			g := kvblock.GroupID(*ev.GroupIdx)
+			// A dense engine stream can use a different block size than the
+			// router. Prefer its larger geometry over auxiliary streams.
+			if meta, found := p.groupCatalog.Get(podIdentifier, g); found &&
+				meta.Kind == string(ev.KVCacheSpecKind) && meta.BlockSize > ev.BlockSize {
+				digestible, reason = false, "conflicting_block_size"
+			} else if hasExplicitKind {
+				p.groupCatalog.Learn(podIdentifier, g, kvblock.GroupMetadata{
+					Kind:              string(ev.KVCacheSpecKind),
+					BlockSize:         ev.BlockSize,
+					SlidingWindowSize: ev.KVCacheSpecSlidingWindowSize,
+				})
+			}
+		}
+		if !digestible {
+			if eventSpan != nil {
+				eventSpan.SetAttributes(semconv.LLMDKVCacheLifecycleReason(reason))
+			}
+			metrics.KVEventStoresSkipped.WithLabelValues(cacheKindLabel(ev.KVCacheSpecKind), reason).Inc()
+			log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache store event",
+				"podIdentifier", podIdentifier,
+				"groupIdx", ev.GroupIdx,
+				"cacheKind", ev.KVCacheSpecKind,
+				"reason", reason,
+				"numTokens", len(ev.Tokens),
+				"numBlockHashes", len(ev.BlockHashes),
+				"blockSize", ev.BlockSize)
+			return
+		}
+
+		if ev.LoraID != nil && (ev.LoraName == nil || *ev.LoraName == "") {
+			const reason = "unresolved_lora_adapter"
+			if eventSpan != nil {
+				eventSpan.SetAttributes(semconv.LLMDKVCacheLifecycleReason(reason))
+			}
+			metrics.KVEventStoresSkipped.WithLabelValues(cacheKindLabel(ev.KVCacheSpecKind), reason).Inc()
+			log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache store event",
+				"podIdentifier", podIdentifier,
+				"groupIdx", ev.GroupIdx,
+				"cacheKind", ev.KVCacheSpecKind,
+				"loraID", *ev.LoraID,
+				"reason", reason,
+				"numTokens", len(ev.Tokens),
+				"numBlockHashes", len(ev.BlockHashes),
+				"blockSize", ev.BlockSize)
+			return
+		}
+
+		engineKeys := make([]kvblock.BlockHash, len(ev.BlockHashes))
+		for i, hash := range ev.BlockHashes {
+			engineKeys[i] = namespacedEngineKey(modelSeed, hash)
+		}
+
+		parentRequestKey := kvblock.EmptyBlockHash
+		if ev.ParentHash != 0 {
+			parentEngineKey := namespacedEngineKey(modelSeed, ev.ParentHash)
+			key, err := p.index.GetRequestKey(ctx, parentEngineKey)
+			if err != nil {
+				if eventSpan != nil {
+					eventSpan.SetAttributes(semconv.LLMDKVCacheLifecycleReason("unresolved_parent"))
+					eventSpan.SetStatus(codes.Error, err.Error())
+				}
+				// Engine blocks smaller than the canonical block that end mid
+				// canonical block yield no request key, so their hashes stay
+				// unmapped and a child naming one as parent cannot resolve it.
+				if subCanonicalStore(ev, p.tokenProcessor.BlockSize()) {
+					const reason = "unresolved_sub_canonical_parent"
+					metrics.KVEventStoresSkipped.WithLabelValues(cacheKindLabel(ev.KVCacheSpecKind), reason).Inc()
+					log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache store event",
+						"podIdentifier", podIdentifier,
 						"groupIdx", ev.GroupIdx,
 						"cacheKind", ev.KVCacheSpecKind,
+						"reason", reason,
+						"parentHash", ev.ParentHash,
+						"parentEngineKey", parentEngineKey,
 						"numTokens", len(ev.Tokens),
 						"numBlockHashes", len(ev.BlockHashes),
 						"blockSize", ev.BlockSize)
-					continue
+					return
 				}
-				parentRequestKey = key
-			}
-
-			var extraFeatures []*kvblock.BlockExtraFeatures
-			if ev.ExtraKeys != nil {
-				var loraName string
-				if ev.LoraName != nil {
-					loraName = *ev.LoraName
-				}
-				var err error
-				extraFeatures, err = kvblock.ParseRawExtraKeys(ev.ExtraKeys, loraName)
-				if err != nil {
-					debugLogger.Error(err, "Failed to parse extra keys",
-						"podIdentifier", podIdentifier)
-					continue
-				}
-			}
-
-			// Realign extraFeatures from engine-block granularity to canonical-block
-			// granularity. ParseRawExtraKeys returns one entry per engine block, but
-			// TokensToKVBlockKeys expects one entry per canonical block.
-			if extraFeatures != nil && ev.LookaheadToken == nil {
-				canonicalBlockCount := len(ev.Tokens) / p.tokenProcessor.BlockSize()
-				if canonicalBlockCount == 0 {
-					// Tokens don't fill a complete canonical block; no realignment needed
-					// since TokensToKVBlockKeys will produce zero keys anyway.
-					extraFeatures = nil
-				} else if len(extraFeatures) != canonicalBlockCount {
-					extraFeatures = realignExtraFeatures(extraFeatures, p.tokenProcessor.BlockSize(), len(ev.Tokens))
-				}
-			}
-
-			traceLogger := log.FromContext(ctx).V(logging.TRACE)
-			if traceLogger.Enabled() {
-				nonNil := 0
-				for _, ef := range extraFeatures {
-					if ef != nil {
-						nonNil++
-					}
-				}
-				traceLogger.Info("BlockStored extra_features",
-					"podIdentifier", podIdentifier,
-					"hasExtraKeys", ev.ExtraKeys != nil,
-					"parsedBlockCount", len(extraFeatures),
-					"nonNilBlocks", nonNil,
+				debugLogger.Error(err, "Failed to get request key for parent block",
+					"parentHash", ev.ParentHash,
+					"parentEngineKey", parentEngineKey,
+					"effectiveModelName", effectiveModelName,
+					"groupIdx", ev.GroupIdx,
+					"cacheKind", ev.KVCacheSpecKind,
 					"numTokens", len(ev.Tokens),
-					"numEngineKeys", len(ev.BlockHashes))
-				for bIdx, ef := range extraFeatures {
-					if ef != nil {
-						traceLogger.Info("BlockStored block extra",
-							"podIdentifier", podIdentifier,
-							"blockIdx", bIdx,
-							"mmHashes", fmt.Sprintf("%+v", ef.MMHashes))
-					}
-				}
+					"numBlockHashes", len(ev.BlockHashes),
+					"blockSize", ev.BlockSize)
+				return
 			}
-
-			// Bigram keys follow engine pages; plain keys use canonical blocks.
-			var requestKeys []kvblock.BlockHash
-			var err error
-			format := kvblock.CacheFormat{BlockSize: p.tokenProcessor.BlockSize()}
-			if ev.LookaheadToken != nil {
-				format = kvblock.CacheFormat{Bigram: true, BlockSize: ev.BlockSize}
-				rawTokens := make([]uint32, len(ev.Tokens)+1)
-				copy(rawTokens, ev.Tokens)
-				rawTokens[len(ev.Tokens)] = *ev.LookaheadToken
-				requestKeys, err = p.tokenProcessor.TokensToBigramKVBlockKeys(
-					parentRequestKey, rawTokens, ev.BlockSize, effectiveModelName, extraFeatures)
-			} else {
-				requestKeys, err = p.tokenProcessor.TokensToKVBlockKeys(
-					parentRequestKey, ev.Tokens, effectiveModelName, extraFeatures)
-			}
-			if err != nil {
-				debugLogger.Error(err, "Failed to generate request keys",
-					"podIdentifier", podIdentifier, "effectiveModelName", effectiveModelName)
-				continue
-			}
-
-			if len(requestKeys) == 0 {
-				if p.handleDeviceTierUpdate(ctx, ev.Tokens, engineKeys, podEntries, podIdentifier, deviceTier) {
-					p.dedup.trackStore(storeScope, ev.BlockHashes)
-				}
-				continue
-			}
-
-			// Index.Add infers the engine->request mapping from the ratio of
-			// len(engineKeys) to len(requestKeys) (1:1, many:1, or 1:many).
-			engineKeys = coveredEngineKeys(ev, engineKeys, len(requestKeys), format.BlockSize)
-			if err := p.index.Add(ctx, engineKeys, requestKeys, podEntries); err != nil {
-				debugLogger.Error(err, "Failed to add event to index",
-					"podIdentifier", podIdentifier, "event", ev)
-				continue
-			}
-			p.cacheFormats.Learn(podIdentifier, format)
-			p.dedup.trackStore(storeScope, ev.BlockHashes)
-
-		case *BlockRemovedEvent:
-			deviceTier := normalizeDeviceTier(ev.DeviceTier)
-			if ev.GroupIdx != nil {
-				groupIdx := kvblock.GroupID(*ev.GroupIdx)
-				meta, found := p.groupCatalog.Get(podIdentifier, groupIdx)
-				if !found || !isPrefixIndexableSpecKind(KVCacheSpecKind(meta.Kind)) {
-					reason := "unsupported_cache_kind"
-					if !found {
-						reason = "unknown_group"
-					}
-					metrics.KVEventRemovalsSkipped.WithLabelValues(
-						cacheKindLabel(KVCacheSpecKind(meta.Kind)), reason).Inc()
-					log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache remove event",
-						"podIdentifier", podIdentifier,
-						"groupIdx", groupIdx,
-						"cacheKind", meta.Kind,
-						"groupKnown", found)
-					continue
-				}
-			}
-
-			// Create PodEntry for this specific event's device tier.
-			podEntries := []kvblock.PodEntry{{PodIdentifier: podIdentifier, DeviceTier: deviceTier}}
-			if ev.GroupIdx != nil {
-				podEntries[0].HasGroup = true
-				podEntries[0].GroupIdx = kvblock.GroupID(*ev.GroupIdx)
-			}
-
-			// Reference-count duplicate removes: vLLM chunk-mode offloading can
-			// re-announce a shared constituent hash across overlapping chunks, so
-			// only forward a hash to the index once no outstanding store still
-			// references it. Unknown hashes pass through (Evict is a no-op).
-			removeScope := blockScope{
-				podIdentifier:    podIdentifier,
-				deviceTier:       deviceTier,
-				groupIdx:         groupIdxOrNoGroup(ev.GroupIdx),
-				dataParallelRank: noDataParallelRank,
-			}
-			hashesToEvict := p.dedup.filterRemove(removeScope, ev.BlockHashes)
-
-			// Observe how many constituent block hashes were forwarded vs.
-			// suppressed (these count block hashes, not BlockRemoved events).
-			if forwarded := len(hashesToEvict); forwarded > 0 {
-				metrics.DedupRemovedHashesForwarded.Add(float64(forwarded))
-			}
-			if suppressed := len(ev.BlockHashes) - len(hashesToEvict); suppressed > 0 {
-				metrics.DedupRemovedHashesSuppressed.Add(float64(suppressed))
-				log.FromContext(ctx).V(logging.TRACE).Info("Suppressed duplicate block removals",
-					"podIdentifier", podIdentifier, "deviceTier", deviceTier,
-					"received", len(ev.BlockHashes), "forwarded", len(hashesToEvict), "suppressed", suppressed)
-			}
-
-			if len(hashesToEvict) == 0 {
-				break
-			}
-			// The Index handles engine->request key resolution internally for
-			// both 1:1 (legacy) and 1:many (canonical) mappings.
-			engineKeys := make([]kvblock.BlockHash, len(hashesToEvict))
-			for i, hash := range hashesToEvict {
-				engineKeys[i] = namespacedEngineKey(modelSeed, hash)
-			}
-			if err := p.index.Evict(ctx, kvblock.EngineKey, engineKeys, podEntries); err != nil {
-				debugLogger.Error(err, "Failed to evict engine keys from index",
-					"podIdentifier", podIdentifier, "keyCount", len(engineKeys))
-			}
-
-		case *AllBlocksClearedEvent:
-			debugLogger.Info("All blocks cleared event received",
-				"podIdentifier", podIdentifier,
-				"deviceTier", ev.DeviceTier,
-				"modelName", modelName)
-
-			// AllBlocksCleared is pod-wide: vLLM reset its entire prefix cache
-			// (e.g. after an RLHF weight update), so drop every entry for this pod
-			// across all tiers. vLLM and SGLang both emit it with no tier annotation.
-			// Index.Clear cannot scope by tier, so if an engine ever starts setting
-			// DeviceTier (a tier-scoped reset), this would over-wipe the other tiers.
-			// Surface that here so the regression does not pass silently.
-			if ev.DeviceTier != "" {
-				debugLogger.Info("AllBlocksCleared carried a device tier; clearing all tiers "+
-					"anyway (tier-scoped clear is not supported)",
-					"podIdentifier", podIdentifier, "deviceTier", ev.DeviceTier)
-			}
-			p.clearPod(ctx, podIdentifier, false)
-
-		default:
-			debugLogger.Info("Unknown event", "podIdentifier", podIdentifier, "event", genericEvent)
+			parentRequestKey = key
 		}
+
+		var extraFeatures []*kvblock.BlockExtraFeatures
+		if ev.ExtraKeys != nil {
+			var loraName string
+			if ev.LoraName != nil {
+				loraName = *ev.LoraName
+			}
+			var err error
+			extraFeatures, err = kvblock.ParseRawExtraKeys(ev.ExtraKeys, loraName)
+			if err != nil {
+				if eventSpan != nil {
+					eventSpan.SetStatus(codes.Error, err.Error())
+				}
+				debugLogger.Error(err, "Failed to parse extra keys",
+					"podIdentifier", podIdentifier)
+				return
+			}
+		}
+
+		// Realign extraFeatures from engine-block granularity to canonical-block
+		// granularity. ParseRawExtraKeys returns one entry per engine block, but
+		// TokensToKVBlockKeys expects one entry per canonical block.
+		if extraFeatures != nil && ev.LookaheadToken == nil {
+			canonicalBlockCount := len(ev.Tokens) / p.tokenProcessor.BlockSize()
+			if canonicalBlockCount == 0 {
+				// Tokens don't fill a complete canonical block; no realignment needed
+				// since TokensToKVBlockKeys will produce zero keys anyway.
+				extraFeatures = nil
+			} else if len(extraFeatures) != canonicalBlockCount {
+				extraFeatures = realignExtraFeatures(extraFeatures, p.tokenProcessor.BlockSize(), len(ev.Tokens))
+			}
+		}
+
+		traceLogger := log.FromContext(ctx).V(logging.TRACE)
+		if traceLogger.Enabled() {
+			nonNil := 0
+			for _, ef := range extraFeatures {
+				if ef != nil {
+					nonNil++
+				}
+			}
+			traceLogger.Info("BlockStored extra_features",
+				"podIdentifier", podIdentifier,
+				"hasExtraKeys", ev.ExtraKeys != nil,
+				"parsedBlockCount", len(extraFeatures),
+				"nonNilBlocks", nonNil,
+				"numTokens", len(ev.Tokens),
+				"numEngineKeys", len(ev.BlockHashes))
+			for bIdx, ef := range extraFeatures {
+				if ef != nil {
+					traceLogger.Info("BlockStored block extra",
+						"podIdentifier", podIdentifier,
+						"blockIdx", bIdx,
+						"mmHashes", fmt.Sprintf("%+v", ef.MMHashes))
+				}
+			}
+		}
+
+		// Bigram keys follow engine pages; plain keys use canonical blocks.
+		var requestKeys []kvblock.BlockHash
+		var err error
+		format := kvblock.CacheFormat{BlockSize: p.tokenProcessor.BlockSize()}
+		if ev.LookaheadToken != nil {
+			format = kvblock.CacheFormat{Bigram: true, BlockSize: ev.BlockSize}
+			rawTokens := make([]uint32, len(ev.Tokens)+1)
+			copy(rawTokens, ev.Tokens)
+			rawTokens[len(ev.Tokens)] = *ev.LookaheadToken
+			requestKeys, err = p.tokenProcessor.TokensToBigramKVBlockKeys(
+				parentRequestKey, rawTokens, ev.BlockSize, effectiveModelName, extraFeatures)
+		} else {
+			requestKeys, err = p.tokenProcessor.TokensToKVBlockKeys(
+				parentRequestKey, ev.Tokens, effectiveModelName, extraFeatures)
+		}
+		if err != nil {
+			if eventSpan != nil {
+				eventSpan.SetStatus(codes.Error, err.Error())
+			}
+			debugLogger.Error(err, "Failed to generate request keys",
+				"podIdentifier", podIdentifier, "effectiveModelName", effectiveModelName)
+			return
+		}
+
+		if len(requestKeys) == 0 {
+			if p.handleDeviceTierUpdate(ctx, ev.Tokens, engineKeys, podEntries, podIdentifier, deviceTier) {
+				p.dedup.trackStore(storeScope, ev.BlockHashes)
+			} else if eventSpan != nil {
+				eventSpan.SetAttributes(semconv.LLMDKVCacheLifecycleReason("device_tier_update_unresolved"))
+			}
+			return
+		}
+
+		// Index.Add infers the engine->request mapping from the ratio of
+		// len(engineKeys) to len(requestKeys) (1:1, many:1, or 1:many).
+		engineKeys = coveredEngineKeys(ev, engineKeys, len(requestKeys), format.BlockSize)
+		if err := p.index.Add(ctx, engineKeys, requestKeys, podEntries); err != nil {
+			if eventSpan != nil {
+				eventSpan.SetStatus(codes.Error, err.Error())
+			}
+			debugLogger.Error(err, "Failed to add event to index",
+				"podIdentifier", podIdentifier, "event", ev)
+			return
+		}
+		p.cacheFormats.Learn(podIdentifier, format)
+		p.dedup.trackStore(storeScope, ev.BlockHashes)
+
+	case *BlockRemovedEvent:
+		deviceTier := normalizeDeviceTier(ev.DeviceTier)
+		podEntries := []kvblock.PodEntry{{PodIdentifier: podIdentifier, DeviceTier: deviceTier}}
+		if ev.GroupIdx != nil {
+			podEntries[0].HasGroup = true
+			podEntries[0].GroupIdx = kvblock.GroupID(*ev.GroupIdx)
+		}
+		detailed := eventSpan != nil
+		if detailed {
+			received := make([]kvblock.BlockHash, len(ev.BlockHashes))
+			for i, hash := range ev.BlockHashes {
+				received[i] = namespacedEngineKey(modelSeed, hash)
+			}
+			kvblock.TraceBlockKeys(ctx, "remove_received", kvblock.EngineKey, received, podEntries,
+				semconv.LLMDKVCacheLifecycleEventIndex(eventIndex))
+		}
+		if ev.GroupIdx != nil {
+			groupIdx := kvblock.GroupID(*ev.GroupIdx)
+			meta, found := p.groupCatalog.Get(podIdentifier, groupIdx)
+			if !found || !isPrefixIndexableSpecKind(KVCacheSpecKind(meta.Kind)) {
+				reason := "unsupported_cache_kind"
+				if !found {
+					reason = "unknown_group"
+				}
+				if eventSpan != nil {
+					eventSpan.SetAttributes(semconv.LLMDKVCacheLifecycleReason(reason))
+				}
+				metrics.KVEventRemovalsSkipped.WithLabelValues(
+					cacheKindLabel(KVCacheSpecKind(meta.Kind)), reason).Inc()
+				log.FromContext(ctx).V(logging.TRACE).Info("Skipping KV cache remove event",
+					"podIdentifier", podIdentifier,
+					"groupIdx", groupIdx,
+					"cacheKind", meta.Kind,
+					"groupKnown", found)
+				return
+			}
+		}
+
+		// Reference-count duplicate removes: vLLM chunk-mode offloading can
+		// re-announce a shared constituent hash across overlapping chunks, so
+		// only forward a hash to the index once no outstanding store still
+		// references it. Unknown hashes pass through (Evict is a no-op).
+		removeScope := blockScope{
+			podIdentifier:    podIdentifier,
+			deviceTier:       deviceTier,
+			groupIdx:         groupIdxOrNoGroup(ev.GroupIdx),
+			dataParallelRank: noDataParallelRank,
+		}
+		hashesToEvict := p.dedup.filterRemove(removeScope, ev.BlockHashes)
+		if detailed {
+			forwarded := make([]kvblock.BlockHash, len(hashesToEvict))
+			for i, hash := range hashesToEvict {
+				forwarded[i] = namespacedEngineKey(modelSeed, hash)
+			}
+			kvblock.TraceBlockKeys(ctx, "remove_forwarded", kvblock.EngineKey, forwarded, podEntries,
+				semconv.LLMDKVCacheLifecycleEventIndex(eventIndex))
+		}
+
+		// Observe how many constituent block hashes were forwarded vs.
+		// suppressed (these count block hashes, not BlockRemoved events).
+		if forwarded := len(hashesToEvict); forwarded > 0 {
+			metrics.DedupRemovedHashesForwarded.Add(float64(forwarded))
+		}
+		if suppressed := len(ev.BlockHashes) - len(hashesToEvict); suppressed > 0 {
+			metrics.DedupRemovedHashesSuppressed.Add(float64(suppressed))
+			log.FromContext(ctx).V(logging.TRACE).Info("Suppressed duplicate block removals",
+				"podIdentifier", podIdentifier, "deviceTier", deviceTier,
+				"received", len(ev.BlockHashes), "forwarded", len(hashesToEvict), "suppressed", suppressed)
+		}
+
+		if len(hashesToEvict) == 0 {
+			break
+		}
+		// The Index handles engine->request key resolution internally for
+		// both 1:1 (legacy) and 1:many (canonical) mappings.
+		engineKeys := make([]kvblock.BlockHash, len(hashesToEvict))
+		for i, hash := range hashesToEvict {
+			engineKeys[i] = namespacedEngineKey(modelSeed, hash)
+		}
+		if err := p.index.Evict(ctx, kvblock.EngineKey, engineKeys, podEntries); err != nil {
+			if eventSpan != nil {
+				eventSpan.SetStatus(codes.Error, err.Error())
+			}
+			debugLogger.Error(err, "Failed to evict engine keys from index",
+				"podIdentifier", podIdentifier, "keyCount", len(engineKeys))
+		}
+
+	case *AllBlocksClearedEvent:
+		debugLogger.Info("All blocks cleared event received",
+			"podIdentifier", podIdentifier,
+			"deviceTier", ev.DeviceTier,
+			"modelName", modelName)
+
+		// AllBlocksCleared is pod-wide: vLLM reset its entire prefix cache
+		// (e.g. after an RLHF weight update), so drop every entry for this pod
+		// across all tiers. vLLM and SGLang both emit it with no tier annotation.
+		// Index.Clear cannot scope by tier, so if an engine ever starts setting
+		// DeviceTier (a tier-scoped reset), this would over-wipe the other tiers.
+		// Surface that here so the regression does not pass silently.
+		if ev.DeviceTier != "" {
+			debugLogger.Info("AllBlocksCleared carried a device tier; clearing all tiers "+
+				"anyway (tier-scoped clear is not supported)",
+				"podIdentifier", podIdentifier, "deviceTier", ev.DeviceTier)
+		}
+		p.clearPod(ctx, podIdentifier, false)
+
+	default:
+		debugLogger.Info("Unknown event", "podIdentifier", podIdentifier, "event", genericEvent)
 	}
 }

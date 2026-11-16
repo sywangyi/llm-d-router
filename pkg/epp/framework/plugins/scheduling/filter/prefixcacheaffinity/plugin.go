@@ -29,20 +29,25 @@ import (
 	"math"
 	"math/rand"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	logutil "github.com/llm-d/llm-d-router/pkg/common/observability/logging"
 	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
 	"github.com/llm-d/llm-d-router/pkg/common/observability/tracing"
 	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
+	fwkrequest "github.com/llm-d/llm-d-router/pkg/epp/framework/common/request"
 	fwkplugin "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
 	fwkrh "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/requesthandling"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
 	attrconcurrency "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/concurrency"
 	attrlatency "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/latency"
 	attrprefix "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/prefix"
+	tokenproducer "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/requesthandling/dataproducer/tokenizer"
 	schedplugins "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling"
+	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling/prefillcost"
 )
 
 const (
@@ -95,6 +100,9 @@ type Config struct {
 	// (tokens / (tokens/sec) * 1000 = ms). Default: 15928.
 	PeakPrefillThroughput float64 `json:"peakPrefillThroughput,omitempty"`
 
+	// PrefillCostShadow compares the configured polynomial with the original gate.
+	PrefillCostShadow *PrefillCostShadowConfig `json:"prefillCostShadow,omitempty"`
+
 	PrefixMatchInfoProducerName       string `json:"prefixMatchInfoProducerName,omitempty"`
 	LatencyPredictionInfoProducerName string `json:"latencyPredictionInfoProducerName,omitempty"`
 	InFlightLoadProducerName          string `json:"inFlightLoadProducerName,omitempty"`
@@ -104,6 +112,27 @@ type Config struct {
 	// llm_d_epp_prefix_cache_affinity_filter_p2p_decisions_total. Empty disables
 	// the pairing.
 	P2PSourceProducerName string `json:"p2pSourceProducerName,omitempty"`
+}
+
+// PrefillCostShadowConfig defines a locally calibrated model in Ki-token and second units.
+type PrefillCostShadowConfig struct {
+	LinearSeconds              float64 `json:"linearSeconds"`
+	ContextSeconds             float64 `json:"contextSeconds"`
+	QuadraticSeconds           float64 `json:"quadraticSeconds"`
+	MinUncachedTokens          int     `json:"minUncachedTokens"`
+	MaxUncachedTokens          int     `json:"maxUncachedTokens"`
+	MaxCachedTokens            int     `json:"maxCachedTokens"`
+	AllowUncachedExtrapolation bool    `json:"allowUncachedExtrapolation,omitempty"`
+	ApplyToRouting             bool    `json:"applyToRouting,omitempty"`
+}
+
+func (c PrefillCostShadowConfig) model() prefillcost.Model {
+	return prefillcost.Model{
+		LinearSeconds: c.LinearSeconds, ContextSeconds: c.ContextSeconds,
+		QuadraticSeconds: c.QuadraticSeconds, MinUncachedTokens: c.MinUncachedTokens,
+		MaxUncachedTokens: c.MaxUncachedTokens, MaxCachedTokens: c.MaxCachedTokens,
+		AllowUncachedExtrapolation: c.AllowUncachedExtrapolation,
+	}
 }
 
 var DefaultConfig = Config{
@@ -186,6 +215,16 @@ func (c *Config) validate() error {
 	if !c.usesLatencyPredictor() && c.MaxTTFTPenaltyMs > 0 && c.PeakPrefillThroughput == 0 {
 		return errors.New("peakPrefillThroughput must be > 0 when ttftSource is prefillThroughput")
 	}
+	if s := c.PrefillCostShadow; s != nil {
+		if c.TTFTSource != TTFTSourcePrefillThroughput || c.MaxTTFTPenaltyMs <= 0 ||
+			math.IsNaN(c.MaxTTFTPenaltyMs) || math.IsInf(c.MaxTTFTPenaltyMs, 0) ||
+			c.PeakPrefillThroughput <= 0 || math.IsNaN(c.PeakPrefillThroughput) || math.IsInf(c.PeakPrefillThroughput, 0) {
+			return errors.New("prefillCostShadow requires a finite positive throughput and TTFT penalty with ttftSource prefillThroughput")
+		}
+		if err := s.model().Validate(); err != nil {
+			return fmt.Errorf("invalid prefillCostShadow: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -211,10 +250,33 @@ func (p *Plugin) Filter(ctx context.Context, request *fwksched.InferenceRequest,
 	span.SetAttributes(
 		semconv.LLMDEPPFilterCandidateEndpoints(len(endpoints)),
 		semconv.LLMDEPPFilterAffinityThreshold(p.config.AffinityThreshold),
+		semconv.LLMDEPPFilterMaxTTFTPenaltyMs(p.config.MaxTTFTPenaltyMs),
+		semconv.LLMDEPPFilterPeakPrefillThroughput(p.config.PeakPrefillThroughput),
+		semconv.LLMDEPPFilterTTFTSource(string(p.config.TTFTSource)),
 	)
 	if request != nil {
 		if request.TargetModel != "" {
 			span.SetAttributes(semconv.GenAIRequestModel(request.TargetModel))
+		}
+		if span.IsRecording() {
+			for _, ep := range endpoints {
+				attrs := []attribute.KeyValue{
+					semconv.LLMDEPPDecisionEndpoint(ep.GetMetadata().ID.String()),
+					semconv.LLMDEPPDecisionPrefixScore(p.prefixCacheScore(ep)),
+					semconv.LLMDEPPDecisionSticky(p.prefixCacheScore(ep) >= p.config.AffinityThreshold),
+				}
+				raw, present := ep.Get(p.prefixMatchDataKey)
+				attrs = append(attrs, semconv.LLMDEPPDecisionPrefixPresent(present))
+				if present {
+					info := raw.(*attrprefix.PrefixCacheMatchInfo)
+					attrs = append(attrs,
+						semconv.LLMDEPPDecisionMatchedBlocks(info.MatchBlocks()),
+						semconv.LLMDEPPDecisionTotalBlocks(info.TotalBlocks()),
+						semconv.LLMDEPPDecisionBlockSizeTokens(info.BlockSizeTokens()),
+					)
+				}
+				span.AddEvent("affinity_candidate", trace.WithAttributes(attrs...))
+			}
 		}
 		if clientRequestID := request.Headers[reqcommon.RequestIDHeaderKey]; clientRequestID != "" {
 			span.SetAttributes(semconv.GenAIRequestID(clientRequestID))
@@ -237,7 +299,8 @@ func (p *Plugin) Filter(ctx context.Context, request *fwksched.InferenceRequest,
 	// Find sticky and non-sticky endpoints.
 	var sticky, nonSticky []fwksched.Endpoint
 	for _, ep := range endpoints {
-		if p.prefixCacheScore(ep) >= p.config.AffinityThreshold {
+		score := p.prefixCacheScore(ep)
+		if score >= p.config.AffinityThreshold {
 			sticky = append(sticky, ep)
 		} else {
 			nonSticky = append(nonSticky, ep)
@@ -256,8 +319,17 @@ func (p *Plugin) Filter(ctx context.Context, request *fwksched.InferenceRequest,
 
 	// TTFT load gate: break stickiness if sticky endpoints are too slow.
 	if p.config.MaxTTFTPenaltyMs > 0 && len(nonSticky) > 0 {
-		bestStickyTTFT, stickyOk := p.bestTTFT(sticky)
-		bestNonStickyTTFT, nonStickyOk := p.bestTTFT(nonSticky)
+		var shadowInputs map[types.NamespacedName]shadowLoad
+		if p.config.PrefillCostShadow != nil {
+			shadowInputs = make(map[types.NamespacedName]shadowLoad, len(endpoints))
+		}
+		bestStickyTTFT, stickyOk := p.bestTTFT(span, sticky, shadowInputs)
+		bestNonStickyTTFT, nonStickyOk := p.bestTTFT(span, nonSticky, shadowInputs)
+		var modelPenalty float64
+		var modelOK bool
+		if p.config.PrefillCostShadow != nil {
+			modelPenalty, modelOK = p.observePrefillCostShadow(ctx, request, sticky, nonSticky, bestStickyTTFT, bestNonStickyTTFT, stickyOk && nonStickyOk, shadowInputs)
+		}
 		if !stickyOk || !nonStickyOk {
 			logger.V(logutil.DEBUG).Info("PrefixCacheAffinityFilter: TTFT load gate skipped, missing signal",
 				"stickyObserved", stickyOk, "nonStickyObserved", nonStickyOk)
@@ -265,6 +337,9 @@ func (p *Plugin) Filter(ctx context.Context, request *fwksched.InferenceRequest,
 			return endpoints
 		}
 		penalty := bestStickyTTFT - bestNonStickyTTFT
+		if modelOK && p.config.PrefillCostShadow.ApplyToRouting {
+			penalty = modelPenalty
+		}
 		span.SetAttributes(semconv.LLMDEPPFilterTTFTPenaltyMs(penalty))
 		if penalty > p.config.MaxTTFTPenaltyMs {
 			logger.V(logutil.DEBUG).Info("PrefixCacheAffinityFilter: TTFT load gate broken",
@@ -310,6 +385,9 @@ func (p *Plugin) Consumes() fwkplugin.DataDependencies {
 		} else {
 			required[p.inFlightLoadDataKey] = attrconcurrency.InFlightLoad{}
 		}
+	}
+	if p.config.PrefillCostShadow != nil {
+		required[tokenproducer.TokenizedPromptDataKey] = fwkrequest.TokenizedRequest{}
 	}
 	return fwkplugin.DataDependencies{Required: required}
 }
@@ -362,11 +440,25 @@ func (p *Plugin) prefixCacheScore(ep fwksched.Endpoint) float64 {
 }
 
 // bestTTFT returns the lowest per-endpoint TTFT (ms) across endpoints.
-func (p *Plugin) bestTTFT(endpoints []fwksched.Endpoint) (float64, bool) {
+func (p *Plugin) bestTTFT(span trace.Span, endpoints []fwksched.Endpoint, shadowInputs map[types.NamespacedName]shadowLoad) (float64, bool) {
 	best := math.MaxFloat64
 	found := false
 	for _, ep := range endpoints {
-		if ttft, ok := p.endpointTTFT(ep); ok && ttft < best {
+		ttft, ok := p.endpointTTFT(span, ep)
+		if shadowInputs != nil {
+			shadowInputs[ep.GetMetadata().ID] = shadowLoad{ttftMs: ttft, present: ok}
+		}
+		if span.IsRecording() {
+			attrs := []attribute.KeyValue{
+				semconv.LLMDEPPDecisionEndpoint(ep.GetMetadata().ID.String()),
+				semconv.LLMDEPPDecisionSignalPresent(ok),
+			}
+			if ok {
+				attrs = append(attrs, semconv.LLMDEPPDecisionTTFTMs(ttft))
+			}
+			span.AddEvent("affinity_load", trace.WithAttributes(attrs...))
+		}
+		if ok && ttft < best {
 			best = ttft
 			found = true
 		}
@@ -378,7 +470,7 @@ func (p *Plugin) bestTTFT(endpoints []fwksched.Endpoint) (float64, bool) {
 // latency predictor or estimated from in-flight tokens and peak prefill
 // throughput. Endpoints missing the required attribute contribute no signal:
 // the function returns false and the endpoint is excluded from the bestTTFT calculation.
-func (p *Plugin) endpointTTFT(ep fwksched.Endpoint) (float64, bool) {
+func (p *Plugin) endpointTTFT(span trace.Span, ep fwksched.Endpoint) (float64, bool) {
 	if p.config.usesLatencyPredictor() {
 		if raw, ok := ep.Get(p.latencyPredictionInfoDataKey); ok {
 			info := raw.(*attrlatency.LatencyPredictionInfo)
@@ -387,6 +479,13 @@ func (p *Plugin) endpointTTFT(ep fwksched.Endpoint) (float64, bool) {
 		return math.MaxFloat64, false
 	}
 	tokens, ok := p.inFlightTokens(ep)
+	if span.IsRecording() {
+		span.AddEvent("affinity_inflight", trace.WithAttributes(
+			semconv.LLMDEPPDecisionEndpoint(ep.GetMetadata().ID.String()),
+			semconv.LLMDEPPDecisionInflightPresent(ok),
+			semconv.LLMDEPPDecisionInflightTokens(int(tokens)),
+		))
+	}
 	if !ok {
 		return 0, false
 	}

@@ -191,6 +191,17 @@ func (p *SchedulerProfile) runFilterPlugins(ctx context.Context, request *fwksch
 		candidates := len(filteredEndpoints)
 		before := time.Now()
 		filteredEndpoints = datalayer.Unscope(filter.Filter(ctx, scopedRequest, scoped))
+		if tracingActive {
+			names := make([]string, len(filteredEndpoints))
+			for i, endpoint := range filteredEndpoints {
+				names[i] = endpoint.GetMetadata().ID.String()
+			}
+			span.AddEvent("filtered_endpoints", trace.WithAttributes(
+				semconv.LLMDEPPDecisionEndpoints(names),
+				semconv.LLMDEPPFilterType(typedName.Type),
+				semconv.LLMDEPPFilterName(typedName.Name),
+			))
+		}
 		metrics.RecordPluginProcessingLatency(filterExtensionPoint, typedName.Type, typedName.Name, time.Since(before))
 		// A counter panics on a negative Add, and a filter may return more
 		// endpoints than it received.
@@ -424,6 +435,13 @@ func (p *SchedulerProfile) runPickerPlugin(ctx context.Context, request *fwksche
 
 	if result != nil {
 		result.TargetEndpoints = datalayer.Unscope(result.TargetEndpoints)
+		if span.IsRecording() {
+			for _, endpoint := range result.TargetEndpoints {
+				span.AddEvent("selected_endpoint", trace.WithAttributes(
+					semconv.LLMDEPPDecisionEndpoint(endpoint.GetMetadata().ID.String()),
+				))
+			}
+		}
 		// Record the complete candidate set, which pickers narrow to their
 		// selection. Pickers reorder and truncate the pointer slice, never the
 		// backing array, so storage still holds every scored candidate.

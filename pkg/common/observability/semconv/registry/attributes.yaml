@@ -3,6 +3,361 @@ groups:
     type: attribute_group
     brief: Custom llm-d router trace attributes.
     attributes:
+      - id: llm_d.epp.utilization.reason
+        type: string
+        brief: "Endpoint safety evaluation: accepted, missing_metrics, stale_metrics, queue_limit, kv_limit, or queue_and_kv_limit. Missing or stale metrics retain an unknown candidate; fresh-limit failures can be restored by fail-open fallback."
+        stability: development
+        examples: ["accepted", "kv_limit"]
+        annotations:
+          go.name: LLMDEPPUtilizationReason
+      - id: llm_d.epp.utilization.metrics_present
+        type: boolean
+        brief: "Whether the endpoint has a metrics snapshot."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationMetricsPresent
+      - id: llm_d.epp.utilization.metrics_age_ms
+        type: double
+        brief: "Age in milliseconds of the snapshot at the endpoint safety evaluation."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationMetricsAgeMs
+      - id: llm_d.epp.utilization.staleness_limit_ms
+        type: double
+        brief: "Maximum snapshot age in milliseconds for evaluating queue and KV limits."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationStalenessLimitMs
+      - id: llm_d.epp.utilization.waiting_requests
+        type: int
+        brief: "Waiting requests in the metrics snapshot."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationWaitingRequests
+      - id: llm_d.epp.utilization.running_requests
+        type: int
+        brief: "Running requests in the metrics snapshot."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationRunningRequests
+      - id: llm_d.epp.utilization.effective_queue
+        type: int
+        brief: "Queue depth including in-flight scrape-lag compensation, evaluated only for fresh metrics."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationEffectiveQueue
+      - id: llm_d.epp.utilization.queue_limit
+        type: double
+        brief: "Exclusive queue-depth limit including headroom."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationQueueLimit
+      - id: llm_d.epp.utilization.kv_usage
+        type: double
+        brief: "KV utilization fraction in the metrics snapshot."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationKVUsage
+      - id: llm_d.epp.utilization.kv_limit
+        type: double
+        brief: "Exclusive KV utilization limit including headroom."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationKVLimit
+      - id: llm_d.epp.utilization.fail_open
+        type: boolean
+        brief: "Whether every candidate had fresh metrics failing queue or KV limits and the original candidate list was returned."
+        stability: development
+        annotations:
+          go.name: LLMDEPPUtilizationFailOpen
+      - id: llm_d.kv_cache.lifecycle.event_type
+        type: string
+        brief: "Engine event type associated with a block lifecycle operation."
+        stability: development
+        examples: ["BlockStored", "BlockRemoved", "AllBlocksCleared"]
+        annotations:
+          go.name: LLMDKVCacheLifecycleEventType
+      - id: llm_d.kv_cache.lifecycle.reason
+        type: string
+        brief: "Reason an engine event could not update the index."
+        stability: development
+        examples: ["unknown_group", "unresolved_parent"]
+        annotations:
+          go.name: LLMDKVCacheLifecycleReason
+      - id: llm_d.kv_cache.lifecycle.parent_engine_key
+        type: string
+        brief: "Namespaced parent engine key for a store event, empty for a root."
+        stability: development
+        examples: ["123456789"]
+        annotations:
+          go.name: LLMDKVCacheLifecycleParentEngineKey
+      - id: llm_d.kv_cache.lifecycle.event_index
+        type: int
+        brief: "Zero-based event position within the parent engine event batch."
+        stability: development
+        annotations:
+          go.name: LLMDKVCacheLifecycleEventIndex
+      - id: llm_d.kv_cache.lifecycle.phase
+        type: string
+        brief: "Block lifecycle observation phase, including add, evict, query, remove_received, remove_forwarded, evict_resolved, and evict_unmapped."
+        stability: development
+        examples: ["store_received", "add", "query", "evict"]
+        annotations:
+          go.name: LLMDKVCacheLifecyclePhase
+      - id: llm_d.kv_cache.lifecycle.key_type
+        type: string
+        brief: "Namespace of block keys: engine or request."
+        stability: development
+        examples: ["engine", "request"]
+        annotations:
+          go.name: LLMDKVCacheLifecycleKeyType
+      - id: llm_d.kv_cache.lifecycle.keys
+        type: string[]
+        brief: "Ordered unsigned decimal block identities in a bounded chunk."
+        stability: development
+        examples: [["18446744073709551615", "123"]]
+        annotations:
+          go.name: LLMDKVCacheLifecycleKeys
+      - id: llm_d.kv_cache.lifecycle.related_keys
+        type: string[]
+        brief: "Request keys paired positionally with engine keys for an add mapping."
+        stability: development
+        examples: [["123", "456"]]
+        annotations:
+          go.name: LLMDKVCacheLifecycleRelatedKeys
+      - id: llm_d.kv_cache.lifecycle.offset
+        type: int
+        brief: "Zero-based offset of this chunk in its parent observation."
+        stability: development
+        annotations:
+          go.name: LLMDKVCacheLifecycleOffset
+      - id: llm_d.kv_cache.lifecycle.total
+        type: int
+        brief: "Total key positions in the complete observation before chunking."
+        stability: development
+        annotations:
+          go.name: LLMDKVCacheLifecycleTotal
+      - id: llm_d.kv_cache.lifecycle.entries
+        type: string[]
+        brief: "JSON PodEntry records including pod identifier, device tier, speculative flag, and cache group."
+        stability: development
+        examples: [['{"PodIdentifier":"10.0.0.1:8000","DeviceTier":"GPU","Speculative":false,"HasGroup":false,"GroupIdx":0}']]
+        annotations:
+          go.name: LLMDKVCacheLifecycleEntries
+      - id: llm_d.kv_cache.lifecycle.pod_filter
+        type: string[]
+        brief: "Pod identifiers allowed by the prefix query; empty means all pods."
+        stability: development
+        examples: [["10.0.0.1:8000", "10.0.0.2:8000"]]
+        annotations:
+          go.name: LLMDKVCacheLifecyclePodFilter
+      - id: llm_d.kv_cache.lifecycle.pod
+        type: string
+        brief: "Pod identifier used by the index, requiring an external mapping to Pod UID and engine incarnation."
+        stability: development
+        examples: ["10.0.0.1:8000"]
+        annotations:
+          go.name: LLMDKVCacheLifecyclePod
+      - id: llm_d.kv_cache.lifecycle.matched_blocks
+        type: int
+        brief: "Contiguous prefix blocks observed for one pod."
+        stability: development
+        annotations:
+          go.name: LLMDKVCacheLifecycleMatchedBlocks
+      - id: llm_d.kv_cache.lifecycle.confirmed_blocks
+        type: int
+        brief: "Contiguous engine-confirmed prefix blocks observed for one pod."
+        stability: development
+        annotations:
+          go.name: LLMDKVCacheLifecycleConfirmedBlocks
+      - id: llm_d.kv_cache.lifecycle.blocks_by_tier
+        type: string
+        brief: "JSON mapping of device tiers to contiguous prefix block counts."
+        stability: development
+        examples: ['{"GPU":100}']
+        annotations:
+          go.name: LLMDKVCacheLifecycleBlocksByTier
+      - id: llm_d.epp.filter.type
+        type: string
+        brief: "Filter plugin type associated with the retained endpoints."
+        stability: development
+        examples: ["prefix-cache-affinity-filter"]
+        annotations:
+          go.name: LLMDEPPFilterType
+      - id: llm_d.epp.filter.name
+        type: string
+        brief: "Filter plugin instance associated with the retained endpoints."
+        stability: development
+        examples: ["affinity"]
+        annotations:
+          go.name: LLMDEPPFilterName
+      - id: llm_d.epp.decision.endpoint
+        type: string
+        brief: "Endpoint identity on a routing decision event."
+        stability: development
+        examples: ["default/pod-a"]
+        annotations:
+          go.name: LLMDEPPDecisionEndpoint
+      - id: llm_d.epp.decision.endpoints
+        type: string[]
+        brief: "Endpoint identities in a filter result or tied score tier."
+        stability: development
+        examples: [["default/pod-a", "default/pod-b"]]
+        annotations:
+          go.name: LLMDEPPDecisionEndpoints
+      - id: llm_d.epp.decision.prefix_score
+        type: double
+        brief: "Prefix score read by the affinity filter."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionPrefixScore
+      - id: llm_d.epp.decision.sticky
+        type: boolean
+        brief: "Whether the endpoint meets the affinity threshold."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionSticky
+      - id: llm_d.epp.decision.prefix_present
+        type: boolean
+        brief: "Whether prefix match information is present."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionPrefixPresent
+      - id: llm_d.epp.decision.matched_blocks
+        type: int
+        brief: "Matched blocks read by the filter."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionMatchedBlocks
+      - id: llm_d.epp.decision.total_blocks
+        type: int
+        brief: "Total indexed request blocks read by the filter."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionTotalBlocks
+      - id: llm_d.epp.decision.block_size_tokens
+        type: int
+        brief: "Tokens per prefix block in the producer's token units."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionBlockSizeTokens
+      - id: llm_d.epp.decision.signal_present
+        type: boolean
+        brief: "Whether the endpoint has the configured TTFT signal."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionSignalPresent
+      - id: llm_d.epp.decision.ttft_ms
+        type: double
+        brief: "Endpoint TTFT estimate used by the affinity load gate."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionTTFTMs
+      - id: llm_d.epp.decision.inflight_present
+        type: boolean
+        brief: "Whether an in-flight load value was available at this read."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionInflightPresent
+      - id: llm_d.epp.decision.request_tokens_present
+        type: boolean
+        brief: "Whether the scorer read a current-request projection."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionRequestTokensPresent
+      - id: llm_d.epp.decision.inflight_tokens
+        type: int
+        brief: "In-flight tokens at the instrumented load read."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionInflightTokens
+      - id: llm_d.epp.decision.inflight_requests
+        type: int
+        brief: "In-flight requests at the instrumented load read."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionInflightRequests
+      - id: llm_d.epp.decision.projected_request_tokens
+        type: int
+        brief: "Current-request token projection, including output when configured."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionProjectedRequestTokens
+      - id: llm_d.epp.decision.total_tokens
+        type: int
+        brief: "Scorer token load before normalization and clipping."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionTotalTokens
+      - id: llm_d.epp.decision.queue_threshold_tokens
+        type: double
+        brief: "Scorer normalization and clipping threshold."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionQueueThresholdTokens
+      - id: llm_d.epp.decision.score
+        type: double
+        brief: "Unweighted endpoint score or tied weighted picker score."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionScore
+      - id: llm_d.epp.decision.counter
+        type: string
+        brief: "Round-robin counter used to rotate an equal-score tier."
+        stability: development
+        examples: ["42"]
+        annotations:
+          go.name: LLMDEPPDecisionCounter
+      - id: llm_d.epp.decision.input_tokens
+        type: int
+        brief: "Input token count used by the load estimator."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionInputTokens
+      - id: llm_d.epp.decision.uncached_input_tokens
+        type: int
+        brief: "Input token projection after prefix discount, before output."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionUncachedInputTokens
+      - id: llm_d.epp.decision.add_estimated_output_tokens
+        type: boolean
+        brief: "Whether output token estimation is enabled."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionAddEstimatedOutputTokens
+      - id: llm_d.epp.decision.blocks
+        type: int
+        brief: "Number of blocks added by an approximate index update."
+        stability: development
+        annotations:
+          go.name: LLMDEPPDecisionBlocks
+      - id: llm_d.epp.filter.max_ttft_penalty_ms
+        type: double
+        brief: "Configured maximum affinity TTFT penalty in milliseconds."
+        stability: development
+        annotations:
+          go.name: LLMDEPPFilterMaxTTFTPenaltyMs
+      - id: llm_d.epp.filter.peak_prefill_throughput
+        type: double
+        brief: "Configured throughput used to convert in-flight tokens to TTFT."
+        stability: development
+        annotations:
+          go.name: LLMDEPPFilterPeakPrefillThroughput
+      - id: llm_d.epp.filter.ttft_source
+        type: string
+        brief: "Configured affinity load-gate TTFT signal."
+        stability: development
+        examples: ["prefillThroughput"]
+        annotations:
+          go.name: LLMDEPPFilterTTFTSource
+      - id: llm_d.kv_cache.events.batch_timestamp
+        type: double
+        brief: "Engine event-batch timestamp in Unix seconds."
+        stability: development
+        note: "This is not a GPU block creation timestamp or subscriber receive time."
+        annotations:
+          go.name: LLMDKVCacheEventsBatchTimestamp
       - id: llm_d.coordinator.pipeline.execution_path
         type: string
         brief: "The step combination a request took."

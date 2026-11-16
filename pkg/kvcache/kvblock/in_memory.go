@@ -26,11 +26,13 @@ import (
 
 	"github.com/go-logr/logr"
 	lru "github.com/hashicorp/golang-lru/v2"
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/llm-d/llm-d-router/pkg/common/collections"
 	"github.com/llm-d/llm-d-router/pkg/common/observability/logging"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/tracing"
 )
 
 const (
@@ -176,11 +178,18 @@ func (pc *PodCache) addAll(recs []EntryRef) {
 // removeAll deletes the given entries and reports whether the cache is empty
 // afterwards.
 func (pc *PodCache) removeAll(entries []PodEntry) (empty bool) {
+	return pc.removeAllObserved(entries, nil)
+}
+
+func (pc *PodCache) removeAllObserved(entries []PodEntry, removed *[]PodEntry) (empty bool) {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 	for _, entry := range entries {
 		for i := range pc.entries {
 			if pc.entries[i].PodEntry == entry {
+				if removed != nil {
+					*removed = append(*removed, entry)
+				}
 				pc.entries = append(pc.entries[:i], pc.entries[i+1:]...)
 				break
 			}
@@ -415,6 +424,22 @@ func (m *InMemoryIndex) Evict(ctx context.Context, keyType KeyType, keys []Block
 	}
 
 	traceLogger := log.FromContext(ctx).V(logging.TRACE).WithName("kvblock.InMemoryIndex.Evict")
+	detailed := tracing.BlockLifecycleEnabled(trace.SpanFromContext(ctx))
+	var resolved, unmapped []BlockHash
+	var removed map[PodEntry][]BlockHash
+	if detailed {
+		removed = make(map[PodEntry][]BlockHash)
+		defer func() {
+			TraceBlockKeys(ctx, "evict_resolved", RequestKey, resolved, entries)
+			TraceBlockKeys(ctx, "evict_unmapped", EngineKey, unmapped, entries)
+			if len(removed) == 0 {
+				TraceBlockKeys(ctx, "evict_removed", RequestKey, nil, nil)
+			}
+			for entry, removedKeys := range removed {
+				TraceBlockKeys(ctx, "evict_removed", RequestKey, removedKeys, []PodEntry{entry})
+			}
+		}()
+	}
 
 	switch keyType {
 	case EngineKey:
@@ -425,12 +450,18 @@ func (m *InMemoryIndex) Evict(ctx context.Context, keyType KeyType, keys []Block
 		for i, key := range keys {
 			rks, found := m.engineToRequestKeys.Peek(key)
 			if !found {
+				if detailed {
+					unmapped = append(unmapped, key)
+				}
 				traceLogger.Info("engineKey not found in mapping, nothing to evict", "engineKey", key)
 				continue
 			}
 			groups[i] = rks
+			if detailed {
+				resolved = append(resolved, rks...)
+			}
 			for _, rk := range rks {
-				m.evictPodsFromRequestKey(rk, key, entries, traceLogger)
+				m.evictPodsFromRequestKey(rk, key, entries, traceLogger, removed)
 			}
 		}
 
@@ -453,10 +484,19 @@ func (m *InMemoryIndex) Evict(ctx context.Context, keyType KeyType, keys []Block
 			}
 		}
 		m.mu.Unlock()
+		if detailed {
+			trace.SpanFromContext(ctx).AddEvent("index_mutation_complete")
+		}
 		return nil
 	case RequestKey:
+		if detailed {
+			resolved = append(resolved, keys...)
+		}
 		for _, key := range keys {
-			m.evictPodsFromRequestKey(key, EmptyBlockHash, entries, traceLogger)
+			m.evictPodsFromRequestKey(key, EmptyBlockHash, entries, traceLogger, removed)
+		}
+		if detailed {
+			trace.SpanFromContext(ctx).AddEvent("index_mutation_complete")
 		}
 		return nil
 	default:
@@ -466,14 +506,24 @@ func (m *InMemoryIndex) Evict(ctx context.Context, keyType KeyType, keys []Block
 
 // evictPodsFromRequestKey removes the given pod entries from a single request key's cache.
 // If the cache becomes empty, the request key is removed from the index.
-func (m *InMemoryIndex) evictPodsFromRequestKey(requestKey, engineKey BlockHash, entries []PodEntry, traceLogger logr.Logger) {
+func (m *InMemoryIndex) evictPodsFromRequestKey(requestKey, engineKey BlockHash, entries []PodEntry,
+	traceLogger logr.Logger, removedByEntry map[PodEntry][]BlockHash,
+) {
 	podCache, found := m.data.Peek(requestKey)
 	if !found || podCache == nil {
 		traceLogger.Info("requestKey not found in index, nothing to evict", "requestKey", requestKey, "engineKey", engineKey)
 		return
 	}
 
-	isEmpty := podCache.removeAll(entries)
+	var removedEntries []PodEntry
+	var observed *[]PodEntry
+	if removedByEntry != nil {
+		observed = &removedEntries
+	}
+	isEmpty := podCache.removeAllObserved(entries, observed)
+	for _, entry := range removedEntries {
+		removedByEntry[entry] = append(removedByEntry[entry], requestKey)
+	}
 
 	traceLogger.Info("evicted pods from key", "requestKey", requestKey, "engineKey", engineKey, "pods", entries)
 

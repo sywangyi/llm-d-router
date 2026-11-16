@@ -1072,17 +1072,16 @@ func TestInstantiateAndConfigureDefaultConfig(t *testing.T) {
 		rawConfig.FlowControl.SaturationDetector.PluginRef, "the utilization detector should be the configured saturation detector")
 
 	// The effective default profile: three weighted scorers, the max-score
-	// picker, and the utilization filter that the saturation detector injection
-	// appends.
+	// picker, preceded by the utilization filter.
 	require.Len(t, rawConfig.SchedulingProfiles, 1, "default configuration should have a single profile")
 	profile := rawConfig.SchedulingProfiles[0]
 	require.Equal(t, "default", profile.Name)
 	wantProfilePlugins := []configapiv1.SchedulingPlugin{
+		{PluginRef: utilization.UtilizationDetectorType},
 		{PluginRef: queuedepth.QueueScorerType, Weight: ptr.To(2.0)},
 		{PluginRef: kvcacheutilization.KvCacheUtilizationScorerType, Weight: ptr.To(2.0)},
 		{PluginRef: prefix.PrefixCacheScorerPluginType, Weight: ptr.To(3.0)},
 		{PluginRef: maxscore.MaxScorePickerType},
-		{PluginRef: utilization.UtilizationDetectorType},
 	}
 	if diff := cmp.Diff(wantProfilePlugins, profile.Plugins); diff != "" {
 		t.Errorf("unexpected default profile plugins (-want +got):\n%s", diff)

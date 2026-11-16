@@ -31,13 +31,72 @@ import (
 	fwkdl "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/datalayer"
 	fwkplugin "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
+	attrconcurrency "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/concurrency"
 	attrprefix "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/prefix"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/flowcontrol/saturationdetector/utilization"
+	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling/filter/prefixcacheaffinity"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling/scorer/kvcacheutilization"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling/scorer/queuedepth"
 	"github.com/llm-d/llm-d-router/pkg/epp/scheduling"
 	testutils "github.com/llm-d/llm-d-router/test/utils"
 )
+
+func TestScheduleUtilizationBeforeAffinity(t *testing.T) {
+	registerTestPlugins(t)
+	fwkplugin.Register(utilization.UtilizationDetectorType, fwkplugin.StabilityStable, utilization.UtilizationDetectorFactory)
+	fwkplugin.Register(prefixcacheaffinity.PluginType, fwkplugin.StabilityBeta, prefixcacheaffinity.Factory)
+	fwkplugin.Register(queuedepth.QueueScorerType, fwkplugin.StabilityBeta, queuedepth.QueueScorerFactory)
+	logger := logging.NewTestLogger()
+	raw, _, err := LoadRawConfig([]byte(`
+apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+plugins:
+- type: prefix-cache-affinity-filter
+- type: queue-scorer
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: prefix-cache-affinity-filter
+  - pluginRef: queue-scorer
+    weight: 1
+`), logger)
+	require.NoError(t, err)
+	cfg, err := InstantiateAndConfigure(raw, testutils.NewTestHandle(context.Background()), logger)
+	require.NoError(t, err)
+	scheduler := scheduling.NewSchedulerWithConfig(cfg.SchedulerConfig)
+	for _, tc := range []struct {
+		name          string
+		hotKV, coldKV float64
+		stale         bool
+		want          string
+	}{
+		{"overloaded sticky has healthy alternative", .9, .1, false, "cold"},
+		{"all overloaded retain full-pool fallback", .9, .95, false, "hot"},
+		{"stale sticky is unknown not overloaded", .9, .1, true, "hot"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			hotTime := now
+			if tc.stale {
+				hotTime = now.Add(-time.Hour)
+			}
+			hot := fwksched.NewEndpoint(&fwkdl.EndpointMetadata{ID: k8stypes.NamespacedName{Name: "hot"}},
+				&fwkdl.Metrics{UpdateTime: hotTime, KVCacheUsagePercent: tc.hotKV}, nil)
+			cold := fwksched.NewEndpoint(&fwkdl.EndpointMetadata{ID: k8stypes.NamespacedName{Name: "cold"}},
+				&fwkdl.Metrics{UpdateTime: now, KVCacheUsagePercent: tc.coldKV}, nil)
+			hot.Put(attrprefix.PrefixCacheMatchInfoDataKey, attrprefix.NewPrefixCacheMatchInfo(90, 100, 16))
+			cold.Put(attrprefix.PrefixCacheMatchInfoDataKey, attrprefix.NewPrefixCacheMatchInfo(0, 100, 16))
+			for _, ep := range []fwksched.Endpoint{hot, cold} {
+				ep.Put(attrconcurrency.InFlightLoadDataKey, &attrconcurrency.InFlightLoad{})
+			}
+			result, err := scheduler.Schedule(context.Background(), &fwksched.InferenceRequest{
+				RequestID: uuid.NewString(), TargetModel: "model",
+			}, []fwksched.Endpoint{hot, cold})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, result.ProfileResults["default"].TargetEndpoints[0].GetMetadata().ID.Name)
+		})
+	}
+}
 
 // TestScheduleDefaultProfileFilterWithPrefixAffinity runs the default scheduling
 // profile end to end, built from the real default config: the utilization

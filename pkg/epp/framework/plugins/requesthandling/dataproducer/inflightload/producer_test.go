@@ -63,6 +63,138 @@ func newTestProducer(t testing.TB) *InFlightLoadProducer {
 	return p.(*InFlightLoadProducer)
 }
 
+func TestPendingKVLifecycle(t *testing.T) {
+	for _, estimateOutput := range []bool{false, true} {
+		t.Run(fmt.Sprint(estimateOutput), func(t *testing.T) {
+			p := newTestProducer(t)
+			p.trackPendingKV = true
+			p.addEstimatedOutputTokens = estimateOutput
+			ep := newStubSchedulingEndpoint("pending")
+			eid := ep.GetMetadata().ID.String()
+			result := &fwksched.SchedulingResult{
+				ProfileResults: map[string]*fwksched.ProfileRunResult{
+					"default": {TargetEndpoints: []fwksched.Endpoint{ep}},
+				},
+			}
+			first := makeTokenRequest("pending-first", 100)
+			second := makeTokenRequest("pending-second", 200)
+			for _, req := range []*fwksched.InferenceRequest{first, second} {
+				req.SchedulingResult = result
+				require.NoError(t, p.PreRequest(context.Background(), req, result))
+			}
+			snapshot := p.loadSnapshot(eid)
+			require.True(t, snapshot.PendingKVTracked)
+			require.Equal(t, int64(2), snapshot.PendingKVRequests)
+			require.Equal(t, int64(300), snapshot.PendingKVUncachedTokens)
+			require.Zero(t, snapshot.PendingKVUnknownRequests)
+			p.ResponseBody(context.Background(), first, &fwkrh.Response{StartOfStream: true}, nil)
+			p.ResponseBody(context.Background(), first, &fwkrh.Response{StartOfStream: true}, nil)
+			snapshot = p.loadSnapshot(eid)
+			require.Equal(t, int64(1), snapshot.PendingKVRequests)
+			require.Equal(t, int64(200), snapshot.PendingKVUncachedTokens)
+			require.Equal(t, int64(2), snapshot.Requests, "decode remains in flight")
+			p.PluginState.Delete(second.RequestID)
+			require.Zero(t, p.loadSnapshot(eid).PendingKVRequests)
+			require.Zero(t, p.loadSnapshot(eid).PendingKVUncachedTokens)
+			p.ResponseBody(context.Background(), second, &fwkrh.Response{EndOfStream: true}, nil)
+			p.ResponseBody(context.Background(), first, &fwkrh.Response{EndOfStream: true}, nil)
+			require.Zero(t, p.GetRequests(eid))
+		})
+	}
+}
+
+func TestPendingKVTracksDispatchUncachedInputOnly(t *testing.T) {
+	p := newTestProducer(t)
+	p.trackPendingKV = true
+	ep := newStubSchedulingEndpoint("cached-pending")
+	eid := ep.GetMetadata().ID.String()
+	ep.Put(p.prefixMatchInfoDK, attrprefix.NewPrefixCacheMatchInfo(6, 8, 16))
+	reservation := p.reservePendingKV(eid, makeTokenRequest("cached", 135), ep)
+	require.Equal(t, int64(39), p.loadSnapshot(eid).PendingKVUncachedTokens)
+	ep.Put(p.prefixMatchInfoDK, attrprefix.NewPrefixCacheMatchInfo(8, 8, 16))
+	require.Equal(t, int64(39), p.loadSnapshot(eid).PendingKVUncachedTokens, "U remains fixed at dispatch")
+	reservation.release()
+	fullyCached := p.reservePendingKV(eid, makeTokenRequest("all-cached", 128), ep)
+	require.Equal(t, int64(1), p.loadSnapshot(eid).PendingKVRequests)
+	require.Zero(t, p.loadSnapshot(eid).PendingKVUncachedTokens)
+	require.Zero(t, p.loadSnapshot(eid).PendingKVUnknownRequests)
+	fullyCached.release()
+}
+
+func TestPendingKVUnknownAndEndpointReplacement(t *testing.T) {
+	p := newTestProducer(t)
+	p.trackPendingKV = true
+	ep := newStubSchedulingEndpoint("replace-pending")
+	eid := ep.GetMetadata().ID.String()
+	unknown := p.reservePendingKV(eid, &fwksched.InferenceRequest{}, ep)
+	snapshot := p.loadSnapshot(eid)
+	require.Equal(t, int64(1), snapshot.PendingKVUnknownRequests)
+	require.Zero(t, snapshot.PendingKVUncachedTokens)
+	p.DeleteEndpoint(eid)
+	active := p.reservePendingKV(eid, makeTokenRequest("replacement", 256), ep)
+	unknown.release()
+	require.Equal(t, int64(256), p.loadSnapshot(eid).PendingKVUncachedTokens)
+	require.Zero(t, p.loadSnapshot(eid).PendingKVUnknownRequests)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			active.release()
+			_ = p.loadSnapshot(eid)
+		}()
+	}
+	wg.Wait()
+	require.Zero(t, p.loadSnapshot(eid).PendingKVRequests)
+	require.Zero(t, p.loadSnapshot(eid).PendingKVUncachedTokens)
+}
+
+func TestPendingKVCrossReplicaAndDynamicAttribute(t *testing.T) {
+	p := newTestProducer(t)
+	p.trackPendingKV = true
+	ep := newStubSchedulingEndpoint("dynamic-pending")
+	eid := ep.GetMetadata().ID.String()
+	require.NoError(t, p.Extract(context.Background(), datalayer.EndpointEvent{
+		Type: datalayer.EventAddOrUpdate, Endpoint: ep,
+	}))
+	reservation := p.reservePendingKV(eid, makeTokenRequest("dynamic", 1024), ep)
+	raw, ok := ep.Get(p.dk)
+	require.True(t, ok)
+	require.Equal(t, int64(1024), raw.(*attrconcurrency.InFlightLoad).PendingKVUncachedTokens)
+	spec := p.CrossReplicaState()
+	sum := spec.Aggregate([]any{spec.Read(eid), spec.Read(eid)}).(*attrconcurrency.InFlightLoad)
+	require.True(t, sum.PendingKVTracked)
+	require.Equal(t, int64(2048), sum.PendingKVUncachedTokens)
+	require.Equal(t, int64(2), sum.PendingKVRequests)
+	sum = spec.Aggregate([]any{spec.Read(eid), &attrconcurrency.InFlightLoad{}}).(*attrconcurrency.InFlightLoad)
+	require.False(t, sum.PendingKVTracked, "mixed tracking versions must not report complete coverage")
+	reservation.release()
+	raw, ok = ep.Get(p.dk)
+	require.True(t, ok)
+	require.Zero(t, raw.(*attrconcurrency.InFlightLoad).PendingKVUncachedTokens)
+}
+
+func TestPendingKVJanitorHoldsLiveAndReleasesCancelledRequest(t *testing.T) {
+	p := newTestProducerWithFastJanitor(t)
+	p.trackPendingKV = true
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req := makeTokenRequest("pending-janitor", 512)
+	result := makeSchedulingResult("pending-janitor")
+	eid := fullEndpointName("pending-janitor")
+	require.NoError(t, p.PreRequest(ctx, req, result))
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, int64(512), p.loadSnapshot(eid).PendingKVUncachedTokens)
+	cancel()
+	require.Eventually(t, func() bool {
+		snapshot := p.loadSnapshot(eid)
+		return snapshot.PendingKVRequests == 0 && snapshot.PendingKVUncachedTokens == 0
+	}, 2*time.Second, 10*time.Millisecond)
+	req.SchedulingResult = result
+	p.ResponseBody(context.Background(), req, &fwkrh.Response{StartOfStream: true, EndOfStream: true}, nil)
+	require.Zero(t, p.loadSnapshot(eid).PendingKVRequests)
+}
+
 func TestInFlightLoadProducer_Consumes(t *testing.T) {
 	t.Parallel()
 

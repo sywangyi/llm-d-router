@@ -35,6 +35,64 @@ import (
 	"github.com/llm-d/llm-d-router/pkg/kvcache/kvblock"
 )
 
+func TestBlockLifecycleDuplicateRemoval(t *testing.T) {
+	t.Setenv("LLMD_KV_BLOCK_LIFECYCLE_TRACING", "true")
+	recorder := setupEventSpanRecorder(t)
+	ctx, parent := otel.Tracer("test").Start(logging.NewTestLoggerIntoContext(t.Context()), "events_process")
+	defer parent.End()
+	pool, idx, tp := newTestPool(t, 16)
+	pool.tracer = newEventTracer(true)
+	pool.index = kvblock.NewTracedIndex(idx)
+	tokens := makeTokens(64)
+	hashes := makeEngineKeys(4, 800)
+	store := &EventBatch{Events: []GenericEvent{&BlockStoredEvent{
+		BlockHashes: hashes, Tokens: tokens, ParentHash: 0,
+	}}}
+	pool.processEventBatch(ctx, store, "pod-dup", "test-model")
+	pool.processEventBatch(ctx, store, "pod-dup", "test-model")
+	remove := &EventBatch{Events: []GenericEvent{&BlockRemovedEvent{BlockHashes: hashes}}}
+	pool.processEventBatch(ctx, remove, "pod-dup", "test-model")
+	canonical, err := tp.TokensToKVBlockKeys(kvblock.EmptyBlockHash, tokens, "test-model", nil)
+	require.NoError(t, err)
+	got, err := idx.Lookup(ctx, canonical, nil)
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	pool.processEventBatch(ctx, remove, "pod-dup", "test-model")
+	got, err = idx.Lookup(ctx, canonical, nil)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	var received, forwarded [][]string
+	var evictions int
+	for _, span := range recorder.Ended() {
+		assert.Zero(t, span.DroppedAttributes())
+		assert.Zero(t, span.DroppedEvents())
+		assert.Equal(t, parent.SpanContext().TraceID(), span.SpanContext().TraceID())
+		if span.Name() == "index_evict" {
+			evictions++
+		}
+		if span.Name() != semconv.LLMDKVCacheSpanBlockLifecycle {
+			continue
+		}
+		attrs := eventSpanAttrs(span)
+		switch attrs[semconv.LLMDKVCacheLifecyclePhaseKey].AsString() {
+		case "remove_received":
+			received = append(received, attrs[semconv.LLMDKVCacheLifecycleKeysKey].AsStringSlice())
+		case "remove_forwarded":
+			forwarded = append(forwarded, attrs[semconv.LLMDKVCacheLifecycleKeysKey].AsStringSlice())
+			require.Zero(t, attrs[semconv.LLMDKVCacheLifecycleEventIndexKey].AsInt64())
+		}
+	}
+	require.Len(t, received, 2)
+	require.Len(t, forwarded, 2)
+	require.Empty(t, forwarded[0], "the first remove is suppressed by the outstanding store")
+	require.Equal(t, received[1], forwarded[1])
+	for i, hash := range hashes {
+		require.Equal(t, ModelEngineKey("test-model", hash).String(), received[0][i])
+	}
+	require.Equal(t, 1, evictions)
+}
+
 // setupEventSpanRecorder installs an in-memory span recorder as the global
 // tracer provider and returns it, restoring the previous provider on cleanup.
 func setupEventSpanRecorder(t *testing.T) *tracetest.SpanRecorder {
@@ -88,6 +146,14 @@ func eventSpanAttrs(span sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Valu
 
 type failingAdapter struct{}
 
+type timestampAdapter struct{ sourceEndpointAdapter }
+
+func (a *timestampAdapter) ParseMessage(msg *RawMessage) (string, string, EventBatch, error) {
+	pod, model, batch, err := a.sourceEndpointAdapter.ParseMessage(msg)
+	batch.Timestamp = 1730000000.125
+	return pod, model, batch, err
+}
+
 func (a *failingAdapter) ParseMessage(*RawMessage) (string, string, EventBatch, error) {
 	return "", "", EventBatch{}, errors.New("decode boom")
 }
@@ -98,11 +164,12 @@ func TestProcessRawMessage_EmitsProcessAndDecodeSpans(t *testing.T) {
 	recorder := setupEventSpanRecorder(t)
 	ctx := logging.NewTestLoggerIntoContext(context.Background())
 	pool := newTracingPool(t)
-	pool.adapter = &sourceEndpointAdapter{}
+	pool.adapter = &timestampAdapter{}
 
 	pool.processRawMessage(ctx, &RawMessage{
 		Topic:          "kv@10.0.0.1:8000@test-model",
 		Payload:        []byte{1},
+		Sequence:       42,
 		SourceEndpoint: "10.0.0.1:8003",
 	})
 
@@ -111,6 +178,9 @@ func TestProcessRawMessage_EmitsProcessAndDecodeSpans(t *testing.T) {
 	assert.Equal(t, "kv@10.0.0.1:8000@test-model", pAttrs[semconv.LLMDKVCacheEventsTopicKey].AsString())
 	assert.Equal(t, int64(1), pAttrs[semconv.LLMDKVCacheEventsPayloadSizeBytesKey].AsInt64())
 	assert.Equal(t, int64(1), pAttrs[semconv.LLMDKVCacheEventsEventCountKey].AsInt64())
+	assert.Equal(t, int64(42), pAttrs[semconv.LLMDKVCacheEventsSequenceKey].AsInt64())
+	assert.Equal(t, "10.0.0.1:8003", pAttrs[semconv.LLMDKVCacheEventsSourceEndpointKey].AsString())
+	assert.Equal(t, 1730000000.125, pAttrs[semconv.LLMDKVCacheEventsBatchTimestampKey].AsFloat64())
 	// The subscriber's endpoint wins over the adapter-parsed one.
 	assert.Equal(t, "10.0.0.1:8003", pAttrs[semconv.LLMDKVCacheEventsPodIDKey].AsString())
 

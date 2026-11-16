@@ -26,9 +26,13 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	logutil "github.com/llm-d/llm-d-router/pkg/common/observability/logging"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/tracing"
+	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
 	mmobs "github.com/llm-d/llm-d-router/pkg/epp/framework/common/observability/multimodal"
 	fwkrequest "github.com/llm-d/llm-d-router/pkg/epp/framework/common/request"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/datalayer"
@@ -540,14 +544,33 @@ func (p *dataProducer) PreRequest(ctx context.Context, request *fwksched.Inferen
 	}
 
 	// Update indexer asynchronously to avoid blocking the request path.
+	clientRequestID := request.Headers[reqcommon.RequestIDHeaderKey]
 	p.wg.Go(func() {
+		_, span := tracing.Tracer(ApproxPrefixCachePluginType).Start(ctx, semconv.LLMDEPPSpanUpdateApproxPrefixCache)
+		defer span.End()
+		indexedBlocks := 0
+		if span.IsRecording() {
+			if clientRequestID != "" {
+				span.SetAttributes(semconv.GenAIRequestID(clientRequestID))
+			}
+		}
 		for _, s := range servers {
 			for _, hashes := range state.PerPromptHashes {
 				p.indexerInst.Add(hashes, s)
+				indexedBlocks += len(hashes)
+				if span.IsRecording() {
+					span.AddEvent("approx_prefix_indexed", trace.WithAttributes(
+						semconv.LLMDEPPDecisionEndpoint(s.String()),
+						semconv.LLMDEPPDecisionBlocks(len(hashes)),
+					))
+				}
 				if p.syncerActive() {
 					p.recent.record(s.String(), hashes)
 				}
 			}
+		}
+		if span.IsRecording() {
+			span.SetAttributes(semconv.LLMDEPPDecisionBlocks(indexedBlocks))
 		}
 	})
 

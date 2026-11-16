@@ -131,6 +131,9 @@ func TestRunPickerPluginSingleSpan(t *testing.T) {
 	}
 
 	attrs := pickerSpanAttributes(span)
+	if events := span.Events(); len(events) != 1 || events[0].Name != "selected_endpoint" {
+		t.Fatalf("picker events = %v, want one selected_endpoint", events)
+	}
 	for _, tc := range []struct {
 		key  attribute.Key
 		want string

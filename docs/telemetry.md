@@ -41,6 +41,29 @@ Custom llm-d router trace attributes.
 | `llm_d.epp.admission.queue_duration_ms` | `double` | The Flow Control queue time in milliseconds of a dispatched request. | `LLMDEPPAdmissionQueueDurationMs` |
 | `llm_d.epp.admission.reason` | `string` | The rejection's dropped-reason header value, else its error code, or "admitter:" plus the plugin type when an Admitter denies without an error code. | `LLMDEPPAdmissionReason` |
 | `llm_d.epp.api_surface` | `string` | The external inference API. | `LLMDEPPAPISurface` |
+| `llm_d.epp.decision.add_estimated_output_tokens` | `boolean` | Whether output token estimation is enabled. | `LLMDEPPDecisionAddEstimatedOutputTokens` |
+| `llm_d.epp.decision.block_size_tokens` | `int` | Tokens per prefix block in the producer's token units. | `LLMDEPPDecisionBlockSizeTokens` |
+| `llm_d.epp.decision.blocks` | `int` | Number of blocks added by an approximate index update. | `LLMDEPPDecisionBlocks` |
+| `llm_d.epp.decision.counter` | `string` | Round-robin counter used to rotate an equal-score tier. | `LLMDEPPDecisionCounter` |
+| `llm_d.epp.decision.endpoint` | `string` | Endpoint identity on a routing decision event. | `LLMDEPPDecisionEndpoint` |
+| `llm_d.epp.decision.endpoints` | `string[]` | Endpoint identities in a filter result or tied score tier. | `LLMDEPPDecisionEndpoints` |
+| `llm_d.epp.decision.inflight_present` | `boolean` | Whether an in-flight load value was available at this read. | `LLMDEPPDecisionInflightPresent` |
+| `llm_d.epp.decision.inflight_requests` | `int` | In-flight requests at the instrumented load read. | `LLMDEPPDecisionInflightRequests` |
+| `llm_d.epp.decision.inflight_tokens` | `int` | In-flight tokens at the instrumented load read. | `LLMDEPPDecisionInflightTokens` |
+| `llm_d.epp.decision.input_tokens` | `int` | Input token count used by the load estimator. | `LLMDEPPDecisionInputTokens` |
+| `llm_d.epp.decision.matched_blocks` | `int` | Matched blocks read by the filter. | `LLMDEPPDecisionMatchedBlocks` |
+| `llm_d.epp.decision.prefix_present` | `boolean` | Whether prefix match information is present. | `LLMDEPPDecisionPrefixPresent` |
+| `llm_d.epp.decision.prefix_score` | `double` | Prefix score read by the affinity filter. | `LLMDEPPDecisionPrefixScore` |
+| `llm_d.epp.decision.projected_request_tokens` | `int` | Current-request token projection, including output when configured. | `LLMDEPPDecisionProjectedRequestTokens` |
+| `llm_d.epp.decision.queue_threshold_tokens` | `double` | Scorer normalization and clipping threshold. | `LLMDEPPDecisionQueueThresholdTokens` |
+| `llm_d.epp.decision.request_tokens_present` | `boolean` | Whether the scorer read a current-request projection. | `LLMDEPPDecisionRequestTokensPresent` |
+| `llm_d.epp.decision.score` | `double` | Unweighted endpoint score or tied weighted picker score. | `LLMDEPPDecisionScore` |
+| `llm_d.epp.decision.signal_present` | `boolean` | Whether the endpoint has the configured TTFT signal. | `LLMDEPPDecisionSignalPresent` |
+| `llm_d.epp.decision.sticky` | `boolean` | Whether the endpoint meets the affinity threshold. | `LLMDEPPDecisionSticky` |
+| `llm_d.epp.decision.total_blocks` | `int` | Total indexed request blocks read by the filter. | `LLMDEPPDecisionTotalBlocks` |
+| `llm_d.epp.decision.total_tokens` | `int` | Scorer token load before normalization and clipping. | `LLMDEPPDecisionTotalTokens` |
+| `llm_d.epp.decision.ttft_ms` | `double` | Endpoint TTFT estimate used by the affinity load gate. | `LLMDEPPDecisionTTFTMs` |
+| `llm_d.epp.decision.uncached_input_tokens` | `int` | Input token projection after prefix discount, before output. | `LLMDEPPDecisionUncachedInputTokens` |
 | `llm_d.epp.disagg.reason` | `string` | Disaggregation reason. | `LLMDEPPDisaggReason` |
 | `llm_d.epp.encode.disaggregation_used` | `boolean` | Whether encode disaggregation was used. | `LLMDEPPEncodeDisaggregationUsed` |
 | `llm_d.epp.encode.endpoints` | `string` | Encode endpoints. | `LLMDEPPEncodeEndpoints` |
@@ -51,8 +74,13 @@ Custom llm-d router trace attributes.
 | `llm_d.epp.filter.candidate_endpoints` | `int` | The number of endpoints a filter received. | `LLMDEPPFilterCandidateEndpoints` |
 | `llm_d.epp.filter.decision` | `string` | The outcome a filter decided on. | `LLMDEPPFilterDecision` |
 | `llm_d.epp.filter.filtered_endpoints` | `int` | The number of endpoints a filter returned. | `LLMDEPPFilterFilteredEndpoints` |
+| `llm_d.epp.filter.max_ttft_penalty_ms` | `double` | Configured maximum affinity TTFT penalty in milliseconds. | `LLMDEPPFilterMaxTTFTPenaltyMs` |
+| `llm_d.epp.filter.name` | `string` | Filter plugin instance associated with the retained endpoints. | `LLMDEPPFilterName` |
+| `llm_d.epp.filter.peak_prefill_throughput` | `double` | Configured throughput used to convert in-flight tokens to TTFT. | `LLMDEPPFilterPeakPrefillThroughput` |
 | `llm_d.epp.filter.sticky_endpoints` | `int` | The number of endpoints meeting the affinity threshold. | `LLMDEPPFilterStickyEndpoints` |
 | `llm_d.epp.filter.ttft_penalty_ms` | `double` | The TTFT penalty the load gate measured, in milliseconds. | `LLMDEPPFilterTTFTPenaltyMs` |
+| `llm_d.epp.filter.ttft_source` | `string` | Configured affinity load-gate TTFT signal. | `LLMDEPPFilterTTFTSource` |
+| `llm_d.epp.filter.type` | `string` | Filter plugin type associated with the retained endpoints. | `LLMDEPPFilterType` |
 | `llm_d.epp.pd.disaggregation_used` | `boolean` | Whether PD disaggregation was used. | `LLMDEPPPDDisaggregationUsed` |
 | `llm_d.epp.pd.prefill_pod_address` | `string` | Selected prefill pod address. | `LLMDEPPPDPrefillPodAddress` |
 | `llm_d.epp.pd.prefill_pod_port` | `string` | Selected prefill pod port. | `LLMDEPPPDPrefillPodPort` |
@@ -83,9 +111,21 @@ Custom llm-d router trace attributes.
 | `llm_d.epp.token_producer.backend` | `string` | Token producer backend. | `LLMDEPPTokenProducerBackend` |
 | `llm_d.epp.token_producer.result` | `string` | Token producer result. | `LLMDEPPTokenProducerResult` |
 | `llm_d.epp.token_producer.token_count` | `int` | Token producer token count. | `LLMDEPPTokenProducerTokenCount` |
+| `llm_d.epp.utilization.effective_queue` | `int` | Queue depth including in-flight scrape-lag compensation, evaluated only for fresh metrics. | `LLMDEPPUtilizationEffectiveQueue` |
+| `llm_d.epp.utilization.fail_open` | `boolean` | Whether every candidate had fresh metrics failing queue or KV limits and the original candidate list was returned. | `LLMDEPPUtilizationFailOpen` |
+| `llm_d.epp.utilization.kv_limit` | `double` | Exclusive KV utilization limit including headroom. | `LLMDEPPUtilizationKVLimit` |
+| `llm_d.epp.utilization.kv_usage` | `double` | KV utilization fraction in the metrics snapshot. | `LLMDEPPUtilizationKVUsage` |
+| `llm_d.epp.utilization.metrics_age_ms` | `double` | Age in milliseconds of the snapshot at the endpoint safety evaluation. | `LLMDEPPUtilizationMetricsAgeMs` |
+| `llm_d.epp.utilization.metrics_present` | `boolean` | Whether the endpoint has a metrics snapshot. | `LLMDEPPUtilizationMetricsPresent` |
+| `llm_d.epp.utilization.queue_limit` | `double` | Exclusive queue-depth limit including headroom. | `LLMDEPPUtilizationQueueLimit` |
+| `llm_d.epp.utilization.reason` | `string` | Endpoint safety evaluation: accepted, missing_metrics, stale_metrics, queue_limit, kv_limit, or queue_and_kv_limit. Missing or stale metrics retain an unknown candidate; fresh-limit failures can be restored by fail-open fallback. | `LLMDEPPUtilizationReason` |
+| `llm_d.epp.utilization.running_requests` | `int` | Running requests in the metrics snapshot. | `LLMDEPPUtilizationRunningRequests` |
+| `llm_d.epp.utilization.staleness_limit_ms` | `double` | Maximum snapshot age in milliseconds for evaluating queue and KV limits. | `LLMDEPPUtilizationStalenessLimitMs` |
+| `llm_d.epp.utilization.waiting_requests` | `int` | Waiting requests in the metrics snapshot. | `LLMDEPPUtilizationWaitingRequests` |
 | `llm_d.kv_cache.block_hit_ratio` | `double` | KV cache block hit ratio. | `LLMDKVCacheBlockHitRatio` |
 | `llm_d.kv_cache.block_keys.count` | `int` | KV cache block keys count. | `LLMDKVCacheBlockKeysCount` |
 | `llm_d.kv_cache.blocks_found` | `int` | KV cache blocks found. | `LLMDKVCacheBlocksFound` |
+| `llm_d.kv_cache.events.batch_timestamp` | `double` | Engine event-batch timestamp in Unix seconds. This is not a GPU block creation timestamp or subscriber receive time. | `LLMDKVCacheEventsBatchTimestamp` |
 | `llm_d.kv_cache.events.event_count` | `int` | KV cache event batch count. | `LLMDKVCacheEventsEventCount` |
 | `llm_d.kv_cache.events.payload_size_bytes` | `int` | KV cache event payload size. | `LLMDKVCacheEventsPayloadSizeBytes` |
 | `llm_d.kv_cache.events.pod_id` | `string` | KV cache event pod ID. | `LLMDKVCacheEventsPodID` |
@@ -103,6 +143,22 @@ Custom llm-d router trace attributes.
 | `llm_d.kv_cache.index.lookup.block_count` | `int` | KV cache index lookup block count. | `LLMDKVCacheIndexLookupBlockCount` |
 | `llm_d.kv_cache.index.walk.key_count` | `int` | KV cache index walk key count. | `LLMDKVCacheIndexWalkKeyCount` |
 | `llm_d.kv_cache.index.walk.keys_present` | `int` | KV cache index walk keys present. | `LLMDKVCacheIndexWalkKeysPresent` |
+| `llm_d.kv_cache.lifecycle.blocks_by_tier` | `string` | JSON mapping of device tiers to contiguous prefix block counts. | `LLMDKVCacheLifecycleBlocksByTier` |
+| `llm_d.kv_cache.lifecycle.confirmed_blocks` | `int` | Contiguous engine-confirmed prefix blocks observed for one pod. | `LLMDKVCacheLifecycleConfirmedBlocks` |
+| `llm_d.kv_cache.lifecycle.entries` | `string[]` | JSON PodEntry records including pod identifier, device tier, speculative flag, and cache group. | `LLMDKVCacheLifecycleEntries` |
+| `llm_d.kv_cache.lifecycle.event_index` | `int` | Zero-based event position within the parent engine event batch. | `LLMDKVCacheLifecycleEventIndex` |
+| `llm_d.kv_cache.lifecycle.event_type` | `string` | Engine event type associated with a block lifecycle operation. | `LLMDKVCacheLifecycleEventType` |
+| `llm_d.kv_cache.lifecycle.key_type` | `string` | Namespace of block keys: engine or request. | `LLMDKVCacheLifecycleKeyType` |
+| `llm_d.kv_cache.lifecycle.keys` | `string[]` | Ordered unsigned decimal block identities in a bounded chunk. | `LLMDKVCacheLifecycleKeys` |
+| `llm_d.kv_cache.lifecycle.matched_blocks` | `int` | Contiguous prefix blocks observed for one pod. | `LLMDKVCacheLifecycleMatchedBlocks` |
+| `llm_d.kv_cache.lifecycle.offset` | `int` | Zero-based offset of this chunk in its parent observation. | `LLMDKVCacheLifecycleOffset` |
+| `llm_d.kv_cache.lifecycle.parent_engine_key` | `string` | Namespaced parent engine key for a store event, empty for a root. | `LLMDKVCacheLifecycleParentEngineKey` |
+| `llm_d.kv_cache.lifecycle.phase` | `string` | Block lifecycle observation phase, including add, evict, query, remove_received, remove_forwarded, evict_resolved, and evict_unmapped. | `LLMDKVCacheLifecyclePhase` |
+| `llm_d.kv_cache.lifecycle.pod` | `string` | Pod identifier used by the index, requiring an external mapping to Pod UID and engine incarnation. | `LLMDKVCacheLifecyclePod` |
+| `llm_d.kv_cache.lifecycle.pod_filter` | `string[]` | Pod identifiers allowed by the prefix query; empty means all pods. | `LLMDKVCacheLifecyclePodFilter` |
+| `llm_d.kv_cache.lifecycle.reason` | `string` | Reason an engine event could not update the index. | `LLMDKVCacheLifecycleReason` |
+| `llm_d.kv_cache.lifecycle.related_keys` | `string[]` | Request keys paired positionally with engine keys for an add mapping. | `LLMDKVCacheLifecycleRelatedKeys` |
+| `llm_d.kv_cache.lifecycle.total` | `int` | Total key positions in the complete observation before chunking. | `LLMDKVCacheLifecycleTotal` |
 | `llm_d.kv_cache.lookup.blocks_found` | `int` | KV cache lookup blocks found. | `LLMDKVCacheLookupBlocksFound` |
 | `llm_d.kv_cache.lookup.cache_hit` | `boolean` | KV cache lookup cache hit. | `LLMDKVCacheLookupCacheHit` |
 | `llm_d.kv_cache.lookup.pod_filter_count` | `int` | KV cache lookup pod filter count. | `LLMDKVCacheLookupPodFilterCount` |
@@ -172,6 +228,17 @@ Applies the filter chain to candidate endpoints. Kind: `internal`.
 | `llm_d.epp.filter.candidate_endpoints` | required |
 | `llm_d.epp.filter.filtered_endpoints` | When the filter chain returns normally. |
 
+### `filter_utilization`
+
+Evaluates endpoint safety metrics and records fail-open fallback. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.epp.utilization.fail_open` | required |
+| `llm_d.epp.utilization.kv_limit` | required |
+| `llm_d.epp.utilization.queue_limit` | required |
+| `llm_d.epp.utilization.staleness_limit_ms` | required |
+
 ### `pick_endpoints`
 
 Selects an endpoint from the scored candidates. Kind: `internal`.
@@ -198,3 +265,58 @@ Combines weighted scores from the configured scorers. Kind: `internal`.
 | --- | --- |
 | `llm_d.epp.scorer.count` | required |
 | `llm_d.epp.scoring.candidate_endpoints` | required |
+
+### `update_approx_prefix_cache`
+
+Updates the approximate prefix index asynchronously after selection. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.epp.decision.blocks` | required |
+
+### `kv_block_event`
+
+Processes one engine event with its position in the parent transport batch. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.kv_cache.lifecycle.event_index` | required |
+| `llm_d.kv_cache.lifecycle.event_type` | required |
+| `llm_d.kv_cache.lifecycle.pod` | required |
+
+### `kv_block_lifecycle`
+
+Records a bounded chunk of block identities under its index operation. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.kv_cache.lifecycle.offset` | required |
+| `llm_d.kv_cache.lifecycle.phase` | required |
+| `llm_d.kv_cache.lifecycle.total` | required |
+
+### `kv_block_match`
+
+Records a pod's prefix match against its parent query's ordered keys. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.kv_cache.lifecycle.confirmed_blocks` | required |
+| `llm_d.kv_cache.lifecycle.matched_blocks` | required |
+| `llm_d.kv_cache.lifecycle.pod` | required |
+
+### `kv_block_observation`
+
+Groups the chunks belonging to one block lifecycle observation. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.kv_cache.lifecycle.phase` | required |
+| `llm_d.kv_cache.lifecycle.total` | required |
+
+### `index_clear`
+
+Clears all entries for a pod from the index. Kind: `internal`.
+
+| Attribute | Requirement |
+| --- | --- |
+| `llm_d.kv_cache.lifecycle.pod` | required |

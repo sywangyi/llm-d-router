@@ -44,6 +44,26 @@ func (m *mockFilterDetector) Filter(_ context.Context, _ *fwksched.InferenceRequ
 	return eps
 }
 
+func TestInjectFilterBeforeAffinity(t *testing.T) {
+	for _, refs := range [][]string{
+		{"affinity", "scorer", "picker"},
+		{"affinity", "detector", "scorer", "picker"},
+		{"detector", "affinity", "scorer", "picker"},
+	} {
+		profiles := []configapiv1.SchedulingProfile{{Name: "default"}}
+		for _, ref := range refs {
+			profiles[0].Plugins = append(profiles[0].Plugins, configapiv1.SchedulingPlugin{PluginRef: ref})
+		}
+		injectFilterIntoProfiles(profiles, "detector")
+		injectFilterIntoProfiles(profiles, "detector")
+		got := make([]string, 0, len(profiles[0].Plugins))
+		for _, plugin := range profiles[0].Plugins {
+			got = append(got, plugin.PluginRef)
+		}
+		require.Equal(t, []string{"detector", "affinity", "scorer", "picker"}, got)
+	}
+}
+
 // metricsPlugins returns an allPlugins map with mock stubs for both default metrics plugins.
 // Providing them prevents ensureDataLayer from calling registerDefaultPlugin (which needs the
 // global factory registry). The function still injects the DataLayer.Sources entries.
@@ -199,7 +219,7 @@ func TestEnsureSaturationDetector_InjectsFilter(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, cfg.SchedulingProfiles[0].Plugins, 2)
-		require.Equal(t, detectorName, cfg.SchedulingProfiles[0].Plugins[1].PluginRef)
+		require.Equal(t, detectorName, cfg.SchedulingProfiles[0].Plugins[0].PluginRef)
 	})
 
 	t.Run("detector not implementing Filter is not injected", func(t *testing.T) {

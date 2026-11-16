@@ -30,6 +30,24 @@ Endpoint departure events (pod removed from the pool) are handled via the `Endpo
 | `addEstimatedOutputTokens` | `bool` | No | `false` | If true, adds an estimate of the generated output tokens to the in-flight counter. The estimate is read from the output-length bucket published by the `outlen-bucket` plugin; enable that plugin and order it before this producer so requests are classified. |
 | `maxEstimatedOutputTokens` | `int` | No | _(none)_ | Optional upper bound on the estimated output tokens added per request when `addEstimatedOutputTokens` is true. Must be non-negative. Unset means no cap. |
 | `prefixMatchInfoProducerName` | `string` | No | _(none)_ | Optional `prefix-cache producer` name to read to find cached prefix discount. Unset defaults to approximate-prefix producer. |
+| `trackPendingKV` | `bool` | No | `false` | Tracks uncached input demand for dispatched requests before `StartOfStream`, for the token-load scorer's `kvCapacityShadow.includePendingKV`. Independent of compute token accounting. |
+
+Pending KV observations include request count, uncached input token sum, and unknown-input
+request count. They persist while requests are in transit, queued, or partially
+prefilled. `StartOfStream`, completion, or plugin-state eviction releases each
+observation once. Endpoint replacement isolates late releases from the new endpoint's
+ledger. Non-streaming requests retain the observation until completion.
+Uncached demand uses the configured prefix producer's discount at dispatch and
+does not decrease during chunk-prefill. Without prefix information the full
+tokenized input is used, following compute-load discounting. Output estimates
+are excluded regardless of `addEstimatedOutputTokens`.
+
+Only single, non-legacy, text-tokenized prompts have known sizes. Decode-only
+endpoints, missing tokenization, multimodal inputs, and batched prompts contribute
+an unknown request instead of a zero-sized demand. Cross-replica aggregation sums
+the observations; mixed tracking configurations mark the aggregate untracked.
+The observation covers requests seen by participating EPP replicas, not direct
+backend traffic or future decode growth.
 
 When `addEstimatedOutputTokens` is true, the estimated output per request is determined
 by the output-length bucket published by the `outlen-bucket` plugin:

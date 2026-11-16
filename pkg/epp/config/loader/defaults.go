@@ -317,16 +317,17 @@ func ensureSaturationDetector(
 
 func injectFilterIntoProfiles(profiles []configapiv1.SchedulingProfile, pluginRef string) {
 	for i := range profiles {
-		found := false
+		// Evaluate load against the full candidate set before affinity narrows it.
+		plugins := make([]configapiv1.SchedulingPlugin, 1, len(profiles[i].Plugins)+1)
+		plugins[0] = configapiv1.SchedulingPlugin{PluginRef: pluginRef}
 		for _, p := range profiles[i].Plugins {
 			if p.PluginRef == pluginRef {
-				found = true
-				break
+				plugins[0] = p
+				continue
 			}
+			plugins = append(plugins, p)
 		}
-		if !found {
-			profiles[i].Plugins = append(profiles[i].Plugins, configapiv1.SchedulingPlugin{PluginRef: pluginRef})
-		}
+		profiles[i].Plugins = plugins
 	}
 }
 

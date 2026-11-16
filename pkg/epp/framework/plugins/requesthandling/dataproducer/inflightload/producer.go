@@ -27,10 +27,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	logutil "github.com/llm-d/llm-d-router/pkg/common/observability/logging"
 	metricsutil "github.com/llm-d/llm-d-router/pkg/common/observability/metrics"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
 	fwkrequest "github.com/llm-d/llm-d-router/pkg/epp/framework/common/request"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/datalayer"
 	fwkplugin "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
@@ -54,6 +56,7 @@ const (
 
 // Config controls optional behaviors of InFlightLoadProducer.
 type Config struct {
+	TrackPendingKV bool `json:"trackPendingKV,omitempty"`
 	// AddEstimatedOutputTokens controls whether estimated output tokens are added to
 	// the in-flight token counter. Defaults to false. The per-request output
 	// estimate comes from the output-length bucket published by the outlen-bucket plugin; enable
@@ -120,6 +123,7 @@ func InFlightLoadProducerFactory(name string, decoder *json.Decoder, handle fwkp
 		uncachedRequestTokensSlot: datalayer.NewSlot[*attrconcurrency.UncachedRequestTokens](attrconcurrency.UncachedRequestTokensDataKey.WithNonEmptyProducerName(name)),
 		syncCrossReplicaState:     syncCrossReplicaState,
 		PluginState:               fwkplugin.NewPluginState(ctx),
+		trackPendingKV:            cfg.TrackPendingKV,
 	}, nil
 }
 
@@ -135,6 +139,8 @@ var (
 )
 
 type InFlightLoadProducer struct {
+	trackPendingKV           bool
+	pendingKV                sync.Map // endpoint ID -> *pendingKVLedger; deleted with endpoint
 	typedName                fwkplugin.TypedName
 	requestTracker           *concurrencyTracker
 	tokenTracker             *concurrencyTracker
@@ -163,7 +169,8 @@ type InFlightLoadProducer struct {
 // can race safely: whichever swaps first does the decrement, the other
 // sees 0 and is a no-op.
 type addedTokensEntry struct {
-	tokens atomic.Int64
+	pendingKV *pendingKVReservation
+	tokens    atomic.Int64
 	// tokenCounter and requestCounter point at the exact tracker counter instances this request
 	// incremented in PreRequest. A release decrements these instances directly, so it always lands
 	// on the counter that received the increment. If the endpoint flaps (delete + recreate under the
@@ -182,13 +189,14 @@ var _ fwkplugin.EvictableStateData = (*addedTokensEntry)(nil)
 
 // Clone returns a distinct copy of the entry with the current atomic values. The counter-instance
 // pointers stay shared (the clone releases against the same counters the original incremented), but
-// the cloned state object itself is independent so later mutation or eviction of the clone does not
-// alias the original entry.
+// the cloned token/request state is independent. The pending KV lease is shared
+// so its eviction remains idempotent across clones.
 func (e *addedTokensEntry) Clone() fwkplugin.StateData {
 	if e == nil {
 		return nil
 	}
 	clone := &addedTokensEntry{
+		pendingKV:      e.pendingKV,
 		tokenCounter:   e.tokenCounter,
 		requestCounter: e.requestCounter,
 		tokenGauge:     e.tokenGauge,
@@ -200,6 +208,7 @@ func (e *addedTokensEntry) Clone() fwkplugin.StateData {
 }
 
 func (e *addedTokensEntry) OnEvicted(_ string, _ fwkplugin.StateKey) {
+	e.pendingKV.release()
 	if t := e.tokens.Swap(0); t != 0 {
 		decrementClamped(e.tokenCounter, t)
 		e.tokenGauge.Sub(float64(t))
@@ -316,17 +325,20 @@ func (p *InFlightLoadProducer) CrossReplicaState() datalayer.CrossReplicaSpec {
 		AttributeKey: p.dk,
 		SyncDisabled: !p.syncCrossReplicaState,
 		Read: func(endpointID string) datalayer.Cloneable {
-			return &attrconcurrency.InFlightLoad{
-				Requests: p.requestTracker.get(endpointID),
-				Tokens:   p.tokenTracker.get(endpointID),
-			}
+			return p.loadSnapshot(endpointID)
 		},
 		Aggregate: func(values []any) any {
-			total := &attrconcurrency.InFlightLoad{}
+			total := &attrconcurrency.InFlightLoad{PendingKVTracked: len(values) > 0}
 			for _, v := range values {
-				if ifl, ok := v.(*attrconcurrency.InFlightLoad); ok {
+				if ifl, ok := v.(*attrconcurrency.InFlightLoad); ok && ifl != nil {
 					total.Requests += ifl.Requests
 					total.Tokens += ifl.Tokens
+					total.PendingKVTracked = total.PendingKVTracked && ifl.PendingKVTracked
+					total.PendingKVRequests += ifl.PendingKVRequests
+					total.PendingKVUncachedTokens += ifl.PendingKVUncachedTokens
+					total.PendingKVUnknownRequests += ifl.PendingKVUnknownRequests
+				} else {
+					total.PendingKVTracked = false
 				}
 			}
 			return total
@@ -367,10 +379,7 @@ func (p *InFlightLoadProducer) Extract(ctx context.Context, event datalayer.Endp
 		p.registeredEndpoints.Store(id, event.Endpoint)
 		event.Endpoint.GetAttributes().Put(p.dk, &datalayer.DynamicAttribute{
 			Get: func() datalayer.Cloneable {
-				return &attrconcurrency.InFlightLoad{
-					Tokens:   p.GetTokens(id),
-					Requests: p.GetRequests(id),
-				}
+				return p.loadSnapshot(id)
 			},
 		})
 		log.FromContext(ctx).V(logutil.DEFAULT).Info("Injected dynamic attribute into endpoint", "key", p.dk.String(), "endpoint", id)
@@ -378,7 +387,8 @@ func (p *InFlightLoadProducer) Extract(ctx context.Context, event datalayer.Endp
 	return nil
 }
 
-func (p *InFlightLoadProducer) Produce(_ context.Context, request *fwksched.InferenceRequest, endpoints []fwksched.Endpoint) error {
+func (p *InFlightLoadProducer) Produce(ctx context.Context, request *fwksched.InferenceRequest, endpoints []fwksched.Endpoint) error {
+	span := trace.SpanFromContext(ctx)
 	var inputTokens int64
 	if request != nil {
 		inputTokens = p.tokenEstimator.EstimateInput(request)
@@ -393,6 +403,15 @@ func (p *InFlightLoadProducer) Produce(_ context.Context, request *fwksched.Infe
 			p.uncachedRequestTokensSlot.Put(e, &attrconcurrency.UncachedRequestTokens{
 				Tokens: tokens,
 			})
+			if span.IsRecording() {
+				span.AddEvent("request_load_projection", trace.WithAttributes(
+					semconv.LLMDEPPDecisionEndpoint(e.GetMetadata().ID.String()),
+					semconv.LLMDEPPDecisionInputTokens(int(inputTokens)),
+					semconv.LLMDEPPDecisionUncachedInputTokens(int(uncachedInputTokens(e, inputTokens, p.prefixMatchInfoDK))),
+					semconv.LLMDEPPDecisionProjectedRequestTokens(int(tokens)),
+					semconv.LLMDEPPDecisionAddEstimatedOutputTokens(p.addEstimatedOutputTokens),
+				))
+			}
 		}
 	}
 	return nil
@@ -478,6 +497,9 @@ func (p *InFlightLoadProducer) PreRequest(ctx context.Context, request *fwksched
 			requestCounter: requestCounter,
 			tokenGauge:     tokenGauge,
 			requestGauge:   requestGauge,
+		}
+		if p.trackPendingKV {
+			entry.pendingKV = p.reservePendingKV(eid, request, endpoint)
 		}
 		entry.tokens.Store(tokens)
 		entry.requests.Store(1)
@@ -575,6 +597,21 @@ func (p *InFlightLoadProducer) ResponseBody(
 	result := request.SchedulingResult
 	if result == nil {
 		return
+	}
+	if resp.StartOfStream && p.trackPendingKV {
+		for profileName, profileResult := range result.ProfileResults {
+			if profileResult == nil || len(profileResult.TargetEndpoints) == 0 {
+				continue
+			}
+			endpoint := profileResult.TargetEndpoints[0]
+			if endpoint == nil || endpoint.GetMetadata() == nil {
+				continue
+			}
+			key := fwkplugin.StateKey(addedTokensKey(endpoint.GetMetadata().ID.String(), profileName))
+			if entry, err := fwkplugin.ReadPluginStateKey[*addedTokensEntry](p.PluginState, request.RequestID, key); err == nil {
+				entry.pendingKV.release()
+			}
+		}
 	}
 
 	// When output tokens are excluded, the in-flight token estimate represents only
@@ -766,6 +803,7 @@ func (p *InFlightLoadProducer) Consumes() fwkplugin.DataDependencies {
 // This matches the design of the previous saturation detector and is called by the
 // ExtractNotification hook to ensure deterministic cleanup of stateful data.
 func (p *InFlightLoadProducer) DeleteEndpoint(endpointID string) {
+	p.pendingKV.Delete(endpointID)
 	p.requestTracker.delete(endpointID)
 	p.tokenTracker.delete(endpointID)
 }

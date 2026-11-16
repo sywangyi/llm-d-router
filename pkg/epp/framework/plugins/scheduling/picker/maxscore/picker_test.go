@@ -20,15 +20,69 @@ package maxscore
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
 	fwkdl "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/datalayer"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
 )
+
+func TestTieDecisionTrace(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	picker := NewMaxScorePicker(1)
+	candidates := func() []*fwksched.ScoredEndpoint {
+		result := make([]*fwksched.ScoredEndpoint, 0, 3)
+		for i, name := range []string{"b", "a", "lower"} {
+			score := 0.75
+			if i == 2 {
+				score = 0.25
+			}
+			result = append(result, &fwksched.ScoredEndpoint{
+				Endpoint: fwksched.NewEndpoint(&fwkdl.EndpointMetadata{
+					ID: k8stypes.NamespacedName{Namespace: "tie-trace", Name: name},
+				}, nil, nil),
+				Score: score,
+			})
+		}
+		return result
+	}
+	var lastCounter int
+	for i := 0; i < 2; i++ {
+		ctx, span := provider.Tracer("test").Start(context.Background(), "picker")
+		selected := picker.Pick(ctx, candidates())
+		span.End()
+		events := recorder.Ended()[i].Events()
+		require.Len(t, events, 1)
+		require.Equal(t, "max_score_tie", events[0].Name)
+		attrs := map[attribute.Key]attribute.Value{}
+		for _, attr := range events[0].Attributes {
+			attrs[attr.Key] = attr.Value
+		}
+		names := attrs[semconv.LLMDEPPDecisionEndpointsKey].AsStringSlice()
+		require.Equal(t, []string{"tie-trace/a", "tie-trace/b"}, names)
+		require.Equal(t, 0.75, attrs[semconv.LLMDEPPDecisionScoreKey].AsFloat64())
+		counter, err := strconv.Atoi(attrs[semconv.LLMDEPPDecisionCounterKey].AsString())
+		require.NoError(t, err)
+		require.Equal(t, names[counter%len(names)], selected.TargetEndpoints[0].GetMetadata().ID.String())
+		if i > 0 {
+			require.Equal(t, lastCounter+2, counter, "tracing must not advance the tie counter")
+		}
+		lastCounter = counter
+		untraced := picker.Pick(context.Background(), candidates())
+		require.Equal(t, names[(counter+1)%len(names)], untraced.TargetEndpoints[0].GetMetadata().ID.String())
+	}
+}
 
 func TestEqualScoreDistribution(t *testing.T) {
 	// Verifies that concurrent requests with equal scores are distributed

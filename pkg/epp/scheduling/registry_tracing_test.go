@@ -26,6 +26,7 @@ import (
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
 	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
 	fwkplugin "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
@@ -71,8 +72,11 @@ func TestSchedulingSpansMatchRegistry(t *testing.T) {
 		}
 	}
 	load("spans.yaml")
-	if len(registry.Groups) != 4 {
-		t.Fatalf("expected four cataloged scheduling spans, got %d", len(registry.Groups))
+	schedulingSpans := map[string]bool{
+		semconv.LLMDEPPSpanRunSchedulerProfile: false,
+		semconv.LLMDEPPSpanFilterEndpoints:     false,
+		semconv.LLMDEPPSpanScoring:             false,
+		semconv.LLMDEPPSpanPickEndpoints:       false,
 	}
 
 	recorder := setupSpanRecorder(t)
@@ -89,6 +93,10 @@ func TestSchedulingSpansMatchRegistry(t *testing.T) {
 	}
 	for _, group := range registry.Groups {
 		name := group.Annotations["span.name"]
+		if _, ok := schedulingSpans[name]; !ok {
+			continue
+		}
+		schedulingSpans[name] = true
 		t.Run(name, func(t *testing.T) {
 			spans := findSpans(recorder.Ended(), name)
 			if len(spans) != 1 {
@@ -116,5 +124,10 @@ func TestSchedulingSpansMatchRegistry(t *testing.T) {
 				}
 			}
 		})
+	}
+	for name, found := range schedulingSpans {
+		if !found {
+			t.Errorf("scheduling span %q is missing from the registry", name)
+		}
 	}
 }

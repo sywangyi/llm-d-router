@@ -1,4 +1,101 @@
 groups:
+  - id: span.llm_d.epp.filter_utilization
+    type: span
+    brief: Evaluates endpoint safety metrics and records fail-open fallback.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: filter_utilization
+      go.name: LLMDEPPSpanFilterUtilization
+    attributes:
+      - ref: llm_d.epp.utilization.queue_limit
+        requirement_level: required
+      - ref: llm_d.epp.utilization.kv_limit
+        requirement_level: required
+      - ref: llm_d.epp.utilization.staleness_limit_ms
+        requirement_level: required
+      - ref: llm_d.epp.utilization.fail_open
+        requirement_level: required
+  - id: span.llm_d.kv_cache.block_event
+    type: span
+    brief: Processes one engine event with its position in the parent transport batch.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: kv_block_event
+      go.name: LLMDKVCacheSpanBlockEvent
+    attributes:
+      - ref: llm_d.kv_cache.lifecycle.event_index
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.event_type
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.pod
+        requirement_level: required
+  - id: span.llm_d.kv_cache.block_observation
+    type: span
+    brief: Groups the chunks belonging to one block lifecycle observation.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: kv_block_observation
+      go.name: LLMDKVCacheSpanBlockObservation
+    attributes:
+      - ref: llm_d.kv_cache.lifecycle.phase
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.total
+        requirement_level: required
+  - id: span.llm_d.kv_cache.block_lifecycle
+    type: span
+    brief: Records a bounded chunk of block identities under its index operation.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: kv_block_lifecycle
+      go.name: LLMDKVCacheSpanBlockLifecycle
+    attributes:
+      - ref: llm_d.kv_cache.lifecycle.phase
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.offset
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.total
+        requirement_level: required
+  - id: span.llm_d.kv_cache.block_match
+    type: span
+    brief: Records a pod's prefix match against its parent query's ordered keys.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: kv_block_match
+      go.name: LLMDKVCacheSpanBlockMatch
+    attributes:
+      - ref: llm_d.kv_cache.lifecycle.pod
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.matched_blocks
+        requirement_level: required
+      - ref: llm_d.kv_cache.lifecycle.confirmed_blocks
+        requirement_level: required
+  - id: span.llm_d.kv_cache.index_clear
+    type: span
+    brief: Clears all entries for a pod from the index.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: index_clear
+      go.name: LLMDKVCacheSpanIndexClear
+    attributes:
+      - ref: llm_d.kv_cache.lifecycle.pod
+        requirement_level: required
+  - id: span.llm_d.epp.update_approx_prefix_cache
+    type: span
+    brief: Updates the approximate prefix index asynchronously after selection.
+    stability: development
+    span_kind: internal
+    annotations:
+      span.name: update_approx_prefix_cache
+      go.name: LLMDEPPSpanUpdateApproxPrefixCache
+    attributes:
+      - ref: llm_d.epp.decision.blocks
+        requirement_level: required
   - id: span.llm_d.epp.run_scheduler_profile
     type: span
     brief: Runs one named scheduler profile.

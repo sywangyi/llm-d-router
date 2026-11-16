@@ -29,9 +29,11 @@ import (
 	"slices"
 	"strings"
 
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	logutil "github.com/llm-d/llm-d-router/pkg/common/observability/logging"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
 	fwkplugin "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling/picker"
@@ -115,6 +117,17 @@ func (p *MaxScorePicker) Pick(ctx context.Context, scoredEndpoints []*fwksched.S
 			end++
 		}
 		if end-start > 1 {
+			if span := trace.SpanFromContext(ctx); span.IsRecording() {
+				names := make([]string, end-start)
+				for i, endpoint := range scoredEndpoints[start:end] {
+					names[i] = endpoint.GetMetadata().ID.String()
+				}
+				span.AddEvent("max_score_tie", trace.WithAttributes(
+					semconv.LLMDEPPDecisionEndpoints(names),
+					semconv.LLMDEPPDecisionScore(scoredEndpoints[start].Score),
+					semconv.LLMDEPPDecisionCounter(fmt.Sprint(counter)),
+				))
+			}
 			picker.RotateScoredEndpoints(scoredEndpoints[start:end], counter)
 		}
 		start = end

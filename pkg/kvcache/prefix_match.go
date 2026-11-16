@@ -18,9 +18,11 @@ package kvcache
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"sync"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -97,6 +99,28 @@ func (k *Indexer) MatchBlockKeys(ctx context.Context, keys []kvblock.BlockHash,
 		matches, err = matchWalk(ctx, k.keyWalker, keys, k.tierScoring, podFilter)
 	} else {
 		matches, err = matchLookup(ctx, k.kvBlockIndex, keys, k.tierScoring, podFilter)
+	}
+	span.AddEvent("index_operation_complete")
+	if tracing.BlockLifecycleEnabled(span) {
+		kvblock.TraceBlockKeys(ctx, "query", kvblock.RequestKey, keys, nil,
+			semconv.LLMDKVCacheLifecyclePodFilter(sets.List(podFilter)))
+		if err == nil {
+			for pod, match := range matches {
+				_, matchSpan := tracer.Start(ctx, semconv.LLMDKVCacheSpanBlockMatch)
+				tiers, marshalErr := json.Marshal(match.BlocksByTier)
+				if marshalErr != nil {
+					matchSpan.SetStatus(codes.Error, marshalErr.Error())
+					otel.Handle(marshalErr)
+				}
+				matchSpan.SetAttributes(
+					semconv.LLMDKVCacheLifecyclePod(pod),
+					semconv.LLMDKVCacheLifecycleMatchedBlocks(match.MatchedBlocks),
+					semconv.LLMDKVCacheLifecycleConfirmedBlocks(match.ConfirmedBlocks),
+					semconv.LLMDKVCacheLifecycleBlocksByTier(string(tiers)),
+				)
+				matchSpan.End()
+			}
+		}
 	}
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())

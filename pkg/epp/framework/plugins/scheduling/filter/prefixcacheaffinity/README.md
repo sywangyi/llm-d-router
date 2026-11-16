@@ -118,6 +118,7 @@ documents the strategy and its calibration.
 | `maxTTFTPenaltyMs` | `float64` | No | `18000` | Max TTFT penalty (ms) before breaking stickiness. 0 = always stick |
 | `ttftSource` | `string` | No | `prefillThroughput` | TTFT source for the load gate: `prefillThroughput` or `latencyPredictor` |
 | `peakPrefillThroughput` | `float64` | No | `15928` | Peak prefill throughput (tokens/sec), used to estimate TTFT when `ttftSource` is `prefillThroughput` |
+| `prefillCostShadow` | `object` | No | disabled | Compare a calibrated prefill cost; optionally use it in the affinity gate |
 | `p2pSourceProducerName` | `string` | No | (empty) | Name of the `p2p-source-producer` whose decision is paired with this filter's outcome per request; empty disables the pairing |
 
 The `peakPrefillThroughput` default of `15928` tokens/sec is calibrated for Qwen 32B on
@@ -125,6 +126,57 @@ The `peakPrefillThroughput` default of `15928` tokens/sec is calibrated for Qwen
 unloaded chunk of `max_num_batched_tokens` (8192) tokens. It is hardware-, model-, and
 serving-stack-specific; retune it for a different deployment, or set `ttftSource`
 to `latencyPredictor` to source TTFT from the latency predictor instead.
+
+### Prefill cost shadow
+
+`prefillCostShadow` is an opt-in diagnostic for the prefill-throughput gate. It
+logs a comparison when both sticky and non-sticky candidates exist. By default it
+does not change routing. Setting `applyToRouting: true` uses the model's penalty
+for the affinity gate when all candidates are comparable; otherwise it falls
+back to the original gate. Downstream scores are unchanged. The model adds
+the current request's predicted prefill time to the existing in-flight-token
+estimate for each candidate. Input and cached tokens are derived from the
+tokenized single text prompt and the endpoint's prefix-match estimate.
+
+The polynomial uses `u = uncached_tokens / 1024` and
+`c = cached_tokens / 1024`:
+
+```
+prefill_seconds = linearSeconds*u + contextSeconds*u*c + quadraticSeconds*u*u
+```
+
+Coefficients and bounds are deployment-specific and must be provided explicitly.
+For example, the following values were fitted for idle A100/Qwen3-4B/vLLM 0.31
+and are not general defaults:
+
+```yaml
+prefillCostShadow:
+  linearSeconds: 0.03873389851653125
+  contextSeconds: 0.004029250967597881
+  quadraticSeconds: 0.001990400841409898
+  minUncachedTokens: 2048
+  maxUncachedTokens: 32768
+  maxCachedTokens: 196608
+  applyToRouting: false
+  allowUncachedExtrapolation: false
+```
+
+`allowUncachedExtrapolation: true` opts into using the polynomial outside the
+uncached-token calibration interval, including zero uncached tokens. The cached
+token bound still applies. Such predictions are unvalidated and may be highly
+inaccurate; candidate logs mark them with `uncachedExtrapolated`.
+
+The shadow records `Prefill cost shadow comparison` at default log verbosity,
+with the request ID, endpoint estimates, original and shadow break decisions,
+and whether the model was applied.
+Missing input or load, unsupported prompts, and any candidate outside the
+configured domain produce `Prefill cost shadow unavailable` with a reason; the
+shadow does not compare a partial candidate set. Exploration, a disabled gate,
+and cases without both sticky and non-sticky candidates do not reach the
+comparison. This is a gate comparison, not a counterfactual picker result.
+Cache matches are predictions, and the model excludes queueing, decode
+interference, and cached-tier transfer cost. The option requires a token
+producer, `ttftSource: prefillThroughput`, and positive throughput and penalty.
 
 ## Dependencies
 

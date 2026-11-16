@@ -21,10 +21,24 @@ package semconv
 const (
 	// LLMDEPPSpanFilterEndpoints: Applies the filter chain to candidate endpoints.
 	LLMDEPPSpanFilterEndpoints = "filter_endpoints"
+	// LLMDEPPSpanFilterUtilization: Evaluates endpoint safety metrics and records fail-open fallback.
+	LLMDEPPSpanFilterUtilization = "filter_utilization"
 	// LLMDEPPSpanPickEndpoints: Selects an endpoint from the scored candidates.
 	LLMDEPPSpanPickEndpoints = "pick_endpoints"
 	// LLMDEPPSpanRunSchedulerProfile: Runs one named scheduler profile.
 	LLMDEPPSpanRunSchedulerProfile = "run_scheduler_profile"
 	// LLMDEPPSpanScoring: Combines weighted scores from the configured scorers.
 	LLMDEPPSpanScoring = "scoring"
+	// LLMDEPPSpanUpdateApproxPrefixCache: Updates the approximate prefix index asynchronously after selection.
+	LLMDEPPSpanUpdateApproxPrefixCache = "update_approx_prefix_cache"
+	// LLMDKVCacheSpanBlockEvent: Processes one engine event with its position in the parent transport batch.
+	LLMDKVCacheSpanBlockEvent = "kv_block_event"
+	// LLMDKVCacheSpanBlockLifecycle: Records a bounded chunk of block identities under its index operation.
+	LLMDKVCacheSpanBlockLifecycle = "kv_block_lifecycle"
+	// LLMDKVCacheSpanBlockMatch: Records a pod's prefix match against its parent query's ordered keys.
+	LLMDKVCacheSpanBlockMatch = "kv_block_match"
+	// LLMDKVCacheSpanBlockObservation: Groups the chunks belonging to one block lifecycle observation.
+	LLMDKVCacheSpanBlockObservation = "kv_block_observation"
+	// LLMDKVCacheSpanIndexClear: Clears all entries for a pod from the index.
+	LLMDKVCacheSpanIndexClear = "index_clear"
 )

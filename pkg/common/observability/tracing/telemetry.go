@@ -56,6 +56,9 @@ func InitTextMapPropagator() {
 }
 
 func InitTracing(ctx context.Context, logger logr.Logger, defaultServiceName string) (func(context.Context) error, error) {
+	if err := validateBlockLifecycleConfig(); err != nil {
+		return nil, err
+	}
 	logger = logger.WithName("trace")
 	loggerWrap := &errorHandler{logger: logger}
 

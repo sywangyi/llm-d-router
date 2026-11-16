@@ -28,9 +28,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
+	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
 	fwkrequest "github.com/llm-d/llm-d-router/pkg/epp/framework/common/request"
 	fwkdl "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/datalayer"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
@@ -41,6 +48,78 @@ import (
 
 func testHandle() plugin.Handle {
 	return plugin.NewEppHandle(context.Background(), nil, plugin.WithMetricsRecorder(prometheus.NewRegistry()))
+}
+
+func TestAsyncIndexUpdateTrace(t *testing.T) {
+	disableMinBlockSizeClamp(t)
+	for _, enabled := range []bool{false, true} {
+		recorder := tracetest.NewSpanRecorder()
+		sampler := sdktrace.NeverSample()
+		if enabled {
+			sampler = sdktrace.AlwaysSample()
+		}
+		provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder), sdktrace.WithSampler(sampler))
+		old := otel.GetTracerProvider()
+		otel.SetTracerProvider(provider)
+		t.Cleanup(func() {
+			otel.SetTracerProvider(old)
+			require.NoError(t, provider.Shutdown(context.Background()))
+		})
+		ctx, parent := provider.Tracer("test").Start(context.Background(), "request")
+		cfg := config{
+			BlockSizeTokens: 1, MaxPrefixBlocksToMatch: defaultMaxPrefixBlocks,
+			LRUCapacityPerServer: defaultLRUCapacityPerServer,
+		}
+		producer, err := newDataProducer(ctx, ApproxPrefixCachePluginType, cfg, testHandle())
+		require.NoError(t, err)
+		endpoint := fwksched.NewEndpoint(&fwkdl.EndpointMetadata{
+			ID: k8stypes.NamespacedName{Name: "pod", Namespace: "test"},
+		}, fwkdl.NewMetrics(), fwkdl.NewAttributes())
+		request := &fwksched.InferenceRequest{
+			RequestID: "internal-id", TargetModel: "model",
+			Headers: map[string]string{reqcommon.RequestIDHeaderKey: "external-id"},
+			Body:    tokenizedBody([]uint32{1, 2}),
+		}
+		require.NoError(t, producer.Produce(ctx, request, []fwksched.Endpoint{endpoint}))
+		parent.End()
+		require.NoError(t, producer.PreRequest(ctx, request, &fwksched.SchedulingResult{
+			PrimaryProfileName: "default",
+			ProfileResults: map[string]*fwksched.ProfileRunResult{
+				"default": {TargetEndpoints: []fwksched.Endpoint{endpoint}},
+			},
+		}))
+		producer.wg.Wait()
+		for _, hash := range prefixhash.GetBlockHashes(ctx, request, 1, defaultMaxPrefixBlocks)[0] {
+			require.Contains(t, producer.indexerInst.(*indexer).Get(hash), ServerID(endpoint.GetMetadata().ID))
+		}
+		if !enabled {
+			require.Empty(t, recorder.Ended())
+			continue
+		}
+		var update sdktrace.ReadOnlySpan
+		for _, span := range recorder.Ended() {
+			if span.Name() == semconv.LLMDEPPSpanUpdateApproxPrefixCache {
+				update = span
+			}
+		}
+		require.NotNil(t, update)
+		require.Equal(t, parent.SpanContext().TraceID(), update.SpanContext().TraceID())
+		require.Equal(t, parent.SpanContext().SpanID(), update.Parent().SpanID())
+		attrs := map[attribute.Key]attribute.Value{}
+		for _, attr := range update.Attributes() {
+			attrs[attr.Key] = attr.Value
+		}
+		require.Equal(t, "external-id", attrs[semconv.GenAIRequestIDKey].AsString())
+		require.Equal(t, int64(2), attrs[semconv.LLMDEPPDecisionBlocksKey].AsInt64())
+		require.Len(t, update.Events(), 1)
+		require.Equal(t, "approx_prefix_indexed", update.Events()[0].Name)
+		attrs = map[attribute.Key]attribute.Value{}
+		for _, attr := range update.Events()[0].Attributes {
+			attrs[attr.Key] = attr.Value
+		}
+		require.Equal(t, "test/pod", attrs[semconv.LLMDEPPDecisionEndpointKey].AsString())
+		require.Equal(t, int64(2), attrs[semconv.LLMDEPPDecisionBlocksKey].AsInt64())
+	}
 }
 
 // disableMinBlockSizeClamp lowers the runtime block-size floor to 1 for tests

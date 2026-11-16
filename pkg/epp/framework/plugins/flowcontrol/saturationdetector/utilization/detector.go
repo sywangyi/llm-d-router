@@ -29,14 +29,20 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	logutil "github.com/llm-d/llm-d-router/pkg/common/observability/logging"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/semconv"
+	"github.com/llm-d/llm-d-router/pkg/common/observability/tracing"
+	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/datalayer"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/flowcontrol"
 	fwkplugin "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
 	attrconcurrency "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/concurrency"
+	schedplugins "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling"
 	"github.com/llm-d/llm-d-router/pkg/epp/metrics"
 )
 
@@ -262,28 +268,90 @@ func (d *Detector) maybeLogStaleEndpoints(staleCount, total int) {
 // It applies a relaxed limit (Threshold * (1 + Headroom)) to allow for scheduling flexibility and burst tolerance.
 // The queue depth includes the same scrape-lag compensation as Saturation.
 func (d *Detector) Filter(
-	_ context.Context,
-	_ *fwksched.InferenceRequest,
+	ctx context.Context,
+	request *fwksched.InferenceRequest,
 	endpoints []fwksched.Endpoint,
 ) []fwksched.Endpoint {
 	qLimit := float64(d.config.QueueDepthThreshold) * (1.0 + d.config.Headroom)
 	kvLimit := d.config.KVCacheUtilThreshold * (1.0 + d.config.Headroom)
+	_, span := tracing.Tracer(schedplugins.TracerScope).Start(ctx, semconv.LLMDEPPSpanFilterUtilization)
+	defer span.End()
+	span.SetAttributes(
+		semconv.LLMDEPPFilterCandidateEndpoints(len(endpoints)),
+		semconv.LLMDEPPUtilizationQueueLimit(qLimit),
+		semconv.LLMDEPPUtilizationKVLimit(kvLimit),
+		semconv.LLMDEPPUtilizationStalenessLimitMs(float64(d.config.MetricsStalenessThreshold)/float64(time.Millisecond)),
+	)
+	if request != nil {
+		span.SetAttributes(
+			semconv.GenAIRequestID(request.Headers[reqcommon.RequestIDHeaderKey]),
+			semconv.GenAIRequestModel(request.TargetModel),
+		)
+	}
 
 	// Pre-allocate assuming most endpoints will pass the filter to minimize allocations.
 	filtered := make([]fwksched.Endpoint, 0, len(endpoints))
 
 	for _, endpoint := range endpoints {
 		podMetrics := endpoint.GetMetrics()
-		if podMetrics == nil || time.Since(podMetrics.UpdateTime) > d.config.MetricsStalenessThreshold {
+		if podMetrics == nil {
+			traceEvaluation(span, endpoint, "missing_metrics", nil)
+			filtered = append(filtered, endpoint)
+			continue
+		}
+		age := time.Since(podMetrics.UpdateTime)
+		var attrs []attribute.KeyValue
+		if span.IsRecording() {
+			attrs = []attribute.KeyValue{
+				semconv.LLMDEPPUtilizationMetricsAgeMs(float64(age) / float64(time.Millisecond)),
+				semconv.LLMDEPPUtilizationWaitingRequests(podMetrics.WaitingQueueSize),
+				semconv.LLMDEPPUtilizationRunningRequests(podMetrics.RunningRequestsSize),
+				semconv.LLMDEPPUtilizationKVUsage(podMetrics.KVCacheUsagePercent),
+			}
+		}
+		if age > d.config.MetricsStalenessThreshold {
+			traceEvaluation(span, endpoint, "stale_metrics", attrs)
+			filtered = append(filtered, endpoint)
 			continue
 		}
 
-		if float64(d.queueDepth(podMetrics, endpoint)) < qLimit && podMetrics.KVCacheUsagePercent < kvLimit {
+		queue := d.queueDepth(podMetrics, endpoint)
+		queueOK := float64(queue) < qLimit
+		kvOK := podMetrics.KVCacheUsagePercent < kvLimit
+		reason := "accepted"
+		switch {
+		case !queueOK && !kvOK:
+			reason = "queue_and_kv_limit"
+		case !queueOK:
+			reason = "queue_limit"
+		case !kvOK:
+			reason = "kv_limit"
+		}
+		if span.IsRecording() {
+			attrs = append(attrs, semconv.LLMDEPPUtilizationEffectiveQueue(int(queue)))
+		}
+		traceEvaluation(span, endpoint, reason, attrs)
+		if queueOK && kvOK {
 			filtered = append(filtered, endpoint)
 		}
 	}
+	span.SetAttributes(semconv.LLMDEPPUtilizationFailOpen(len(endpoints) > 0 && len(filtered) == 0))
 	if len(filtered) == 0 {
+		span.SetAttributes(semconv.LLMDEPPFilterFilteredEndpoints(len(endpoints)))
 		return endpoints
 	}
+	span.SetAttributes(semconv.LLMDEPPFilterFilteredEndpoints(len(filtered)))
 	return filtered
+}
+
+func traceEvaluation(span trace.Span, endpoint fwksched.Endpoint, reason string, attrs []attribute.KeyValue) {
+	if !span.IsRecording() {
+		return
+	}
+	attrs = append(attrs,
+		semconv.LLMDEPPDecisionEndpoint(endpoint.GetMetadata().ID.String()),
+		semconv.LLMDEPPUtilizationReason(reason),
+		semconv.LLMDEPPUtilizationMetricsPresent(reason != "missing_metrics"),
+	)
+	span.AddEvent("utilization_candidate", trace.WithAttributes(attrs...))
 }

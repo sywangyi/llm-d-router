@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/llm-d/llm-d-router/pkg/epp/datalayer"
+	fwkrequest "github.com/llm-d/llm-d-router/pkg/epp/framework/common/request"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/interface/plugin"
 	fwkrh "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/requesthandling"
 	fwksched "github.com/llm-d/llm-d-router/pkg/epp/framework/interface/scheduling"
@@ -33,6 +34,7 @@ import (
 	attrlatency "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/latency"
 	attrprefix "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/datalayer/attribute/prefix"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/requesthandling/dataproducer/p2psource"
+	tokenproducer "github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/requesthandling/dataproducer/tokenizer"
 	"github.com/llm-d/llm-d-router/pkg/epp/framework/plugins/scheduling/filter/prefixcacheaffinity"
 )
 
@@ -145,4 +147,23 @@ func TestStartupValidationWithP2PPairing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPrefillShadowStartupDependencies(t *testing.T) {
+	prefix := &fakeProducer{name: "prefix", produces: map[plugin.DataKey]any{
+		attrprefix.PrefixCacheMatchInfoDataKey: attrprefix.PrefixCacheMatchInfo{}}}
+	inFlight := &fakeProducer{name: "in-flight", produces: map[plugin.DataKey]any{
+		attrconcurrency.InFlightLoadDataKey: attrconcurrency.InFlightLoad{}}}
+	tokenizer := &fakeProducer{name: "token", produces: map[plugin.DataKey]any{
+		tokenproducer.TokenizedPromptDataKey: fwkrequest.TokenizedRequest{}}}
+	filter := affinityFilter(t, "affinity", `{"prefillCostShadow":{"linearSeconds":0.0387,"contextSeconds":0.004,"quadraticSeconds":0.0019,"minUncachedTokens":2048,"maxUncachedTokens":32768,"maxCachedTokens":196608}}`)
+	plugins := []plugin.Plugin{prefix, inFlight, tokenizer, filter}
+	phases := datalayer.ResolveDataProducerPhases(plugins, nil)
+	order, err := datalayer.ValidateAndOrderDataDependencies(plugins, datalayer.WithDataProducerPhases(phases))
+	require.NoError(t, err)
+	tokenIndex := slices.Index(order, tokenizer.TypedName().String())
+	filterIndex := slices.Index(order, filter.TypedName().String())
+	require.GreaterOrEqual(t, tokenIndex, 0)
+	require.GreaterOrEqual(t, filterIndex, 0)
+	require.Less(t, tokenIndex, filterIndex)
 }

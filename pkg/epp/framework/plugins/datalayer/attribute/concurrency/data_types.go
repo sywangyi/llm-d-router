@@ -47,6 +47,14 @@ type InFlightLoad struct {
 	// Requests is the in-flight request count this endpoint has committed to,
 	// maintained with the same lifecycle as Tokens.
 	Requests int64
+
+	// Pending KV demand is an observation of requests before StartOfStream.
+	// Uncached prompt lengths are fixed at dispatch, not remaining token counts,
+	// and can overlap with blocks included in scraped usage.
+	PendingKVTracked         bool
+	PendingKVRequests        int64
+	PendingKVUncachedTokens  int64
+	PendingKVUnknownRequests int64
 }
 
 // Clone returns an independent copy of the InFlightLoad. The value-copy

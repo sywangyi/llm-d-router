@@ -10,6 +10,10 @@ Captures the current real-time load of an endpoint as tracked by the EPP.
 - **Fields**:
   - `Tokens`: Number of tokens currently in-flight.
   - `Requests`: Number of requests currently in-flight.
+  - `PendingKVTracked`, `PendingKVRequests`, `PendingKVUncachedTokens`,
+    `PendingKVUnknownRequests`: Optional observations used by KV capacity shadow
+    estimation. See the [in-flight producer](../../../requesthandling/dataproducer/inflightload/README.md#parameters)
+    for lifecycle, input coverage, and aggregation semantics.
 
 ## Producers
 

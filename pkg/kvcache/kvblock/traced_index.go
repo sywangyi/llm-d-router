@@ -87,6 +87,8 @@ func (t *tracedIndex) Add(ctx context.Context, engineKeys, requestKeys []BlockHa
 	)
 
 	err := t.next.Add(ctx, engineKeys, requestKeys, entries)
+	span.AddEvent("index_operation_complete")
+	traceBlockMapping(ctx, engineKeys, requestKeys, entries)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
@@ -110,6 +112,8 @@ func (t *tracedIndex) Evict(ctx context.Context, keyType KeyType, keys []BlockHa
 	)
 
 	err := t.next.Evict(ctx, keyType, keys, entries)
+	span.AddEvent("index_operation_complete")
+	TraceBlockKeys(ctx, "evict", keyType, keys, entries)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
@@ -162,7 +166,15 @@ func (t *tracedIndex) GetRequestKey(ctx context.Context, engineKey BlockHash) (B
 }
 
 func (t *tracedIndex) Clear(ctx context.Context, podIdentifier string) error {
-	return t.next.Clear(ctx, podIdentifier)
+	ctx, span := tracing.Tracer(TracerScope).Start(ctx, semconv.LLMDKVCacheSpanIndexClear)
+	defer span.End()
+	span.SetAttributes(semconv.LLMDKVCacheLifecyclePod(podIdentifier))
+	err := t.next.Clear(ctx, podIdentifier)
+	span.AddEvent("index_operation_complete")
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	return err
 }
 
 func keyTypeLabel(keyType KeyType) string {

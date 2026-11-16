@@ -40,6 +40,52 @@ const (
 	LLMDEPPAdmissionReasonKey = attribute.Key("llm_d.epp.admission.reason")
 	// LLMDEPPAPISurfaceKey: The external inference API.
 	LLMDEPPAPISurfaceKey = attribute.Key("llm_d.epp.api_surface")
+	// LLMDEPPDecisionAddEstimatedOutputTokensKey: Whether output token estimation is enabled.
+	LLMDEPPDecisionAddEstimatedOutputTokensKey = attribute.Key("llm_d.epp.decision.add_estimated_output_tokens")
+	// LLMDEPPDecisionBlockSizeTokensKey: Tokens per prefix block in the producer's token units.
+	LLMDEPPDecisionBlockSizeTokensKey = attribute.Key("llm_d.epp.decision.block_size_tokens")
+	// LLMDEPPDecisionBlocksKey: Number of blocks added by an approximate index update.
+	LLMDEPPDecisionBlocksKey = attribute.Key("llm_d.epp.decision.blocks")
+	// LLMDEPPDecisionCounterKey: Round-robin counter used to rotate an equal-score tier.
+	LLMDEPPDecisionCounterKey = attribute.Key("llm_d.epp.decision.counter")
+	// LLMDEPPDecisionEndpointKey: Endpoint identity on a routing decision event.
+	LLMDEPPDecisionEndpointKey = attribute.Key("llm_d.epp.decision.endpoint")
+	// LLMDEPPDecisionEndpointsKey: Endpoint identities in a filter result or tied score tier.
+	LLMDEPPDecisionEndpointsKey = attribute.Key("llm_d.epp.decision.endpoints")
+	// LLMDEPPDecisionInflightPresentKey: Whether an in-flight load value was available at this read.
+	LLMDEPPDecisionInflightPresentKey = attribute.Key("llm_d.epp.decision.inflight_present")
+	// LLMDEPPDecisionInflightRequestsKey: In-flight requests at the instrumented load read.
+	LLMDEPPDecisionInflightRequestsKey = attribute.Key("llm_d.epp.decision.inflight_requests")
+	// LLMDEPPDecisionInflightTokensKey: In-flight tokens at the instrumented load read.
+	LLMDEPPDecisionInflightTokensKey = attribute.Key("llm_d.epp.decision.inflight_tokens")
+	// LLMDEPPDecisionInputTokensKey: Input token count used by the load estimator.
+	LLMDEPPDecisionInputTokensKey = attribute.Key("llm_d.epp.decision.input_tokens")
+	// LLMDEPPDecisionMatchedBlocksKey: Matched blocks read by the filter.
+	LLMDEPPDecisionMatchedBlocksKey = attribute.Key("llm_d.epp.decision.matched_blocks")
+	// LLMDEPPDecisionPrefixPresentKey: Whether prefix match information is present.
+	LLMDEPPDecisionPrefixPresentKey = attribute.Key("llm_d.epp.decision.prefix_present")
+	// LLMDEPPDecisionPrefixScoreKey: Prefix score read by the affinity filter.
+	LLMDEPPDecisionPrefixScoreKey = attribute.Key("llm_d.epp.decision.prefix_score")
+	// LLMDEPPDecisionProjectedRequestTokensKey: Current-request token projection, including output when configured.
+	LLMDEPPDecisionProjectedRequestTokensKey = attribute.Key("llm_d.epp.decision.projected_request_tokens")
+	// LLMDEPPDecisionQueueThresholdTokensKey: Scorer normalization and clipping threshold.
+	LLMDEPPDecisionQueueThresholdTokensKey = attribute.Key("llm_d.epp.decision.queue_threshold_tokens")
+	// LLMDEPPDecisionRequestTokensPresentKey: Whether the scorer read a current-request projection.
+	LLMDEPPDecisionRequestTokensPresentKey = attribute.Key("llm_d.epp.decision.request_tokens_present")
+	// LLMDEPPDecisionScoreKey: Unweighted endpoint score or tied weighted picker score.
+	LLMDEPPDecisionScoreKey = attribute.Key("llm_d.epp.decision.score")
+	// LLMDEPPDecisionSignalPresentKey: Whether the endpoint has the configured TTFT signal.
+	LLMDEPPDecisionSignalPresentKey = attribute.Key("llm_d.epp.decision.signal_present")
+	// LLMDEPPDecisionStickyKey: Whether the endpoint meets the affinity threshold.
+	LLMDEPPDecisionStickyKey = attribute.Key("llm_d.epp.decision.sticky")
+	// LLMDEPPDecisionTotalBlocksKey: Total indexed request blocks read by the filter.
+	LLMDEPPDecisionTotalBlocksKey = attribute.Key("llm_d.epp.decision.total_blocks")
+	// LLMDEPPDecisionTotalTokensKey: Scorer token load before normalization and clipping.
+	LLMDEPPDecisionTotalTokensKey = attribute.Key("llm_d.epp.decision.total_tokens")
+	// LLMDEPPDecisionTTFTMsKey: Endpoint TTFT estimate used by the affinity load gate.
+	LLMDEPPDecisionTTFTMsKey = attribute.Key("llm_d.epp.decision.ttft_ms")
+	// LLMDEPPDecisionUncachedInputTokensKey: Input token projection after prefix discount, before output.
+	LLMDEPPDecisionUncachedInputTokensKey = attribute.Key("llm_d.epp.decision.uncached_input_tokens")
 	// LLMDEPPDisaggReasonKey: Disaggregation reason.
 	LLMDEPPDisaggReasonKey = attribute.Key("llm_d.epp.disagg.reason")
 	// LLMDEPPEncodeDisaggregationUsedKey: Whether encode disaggregation was used.
@@ -62,10 +108,20 @@ const (
 	LLMDEPPFilterDecisionKey = attribute.Key("llm_d.epp.filter.decision")
 	// LLMDEPPFilterFilteredEndpointsKey: The number of endpoints a filter returned.
 	LLMDEPPFilterFilteredEndpointsKey = attribute.Key("llm_d.epp.filter.filtered_endpoints")
+	// LLMDEPPFilterMaxTTFTPenaltyMsKey: Configured maximum affinity TTFT penalty in milliseconds.
+	LLMDEPPFilterMaxTTFTPenaltyMsKey = attribute.Key("llm_d.epp.filter.max_ttft_penalty_ms")
+	// LLMDEPPFilterNameKey: Filter plugin instance associated with the retained endpoints.
+	LLMDEPPFilterNameKey = attribute.Key("llm_d.epp.filter.name")
+	// LLMDEPPFilterPeakPrefillThroughputKey: Configured throughput used to convert in-flight tokens to TTFT.
+	LLMDEPPFilterPeakPrefillThroughputKey = attribute.Key("llm_d.epp.filter.peak_prefill_throughput")
 	// LLMDEPPFilterStickyEndpointsKey: The number of endpoints meeting the affinity threshold.
 	LLMDEPPFilterStickyEndpointsKey = attribute.Key("llm_d.epp.filter.sticky_endpoints")
 	// LLMDEPPFilterTTFTPenaltyMsKey: The TTFT penalty the load gate measured, in milliseconds.
 	LLMDEPPFilterTTFTPenaltyMsKey = attribute.Key("llm_d.epp.filter.ttft_penalty_ms")
+	// LLMDEPPFilterTTFTSourceKey: Configured affinity load-gate TTFT signal.
+	LLMDEPPFilterTTFTSourceKey = attribute.Key("llm_d.epp.filter.ttft_source")
+	// LLMDEPPFilterTypeKey: Filter plugin type associated with the retained endpoints.
+	LLMDEPPFilterTypeKey = attribute.Key("llm_d.epp.filter.type")
 	// LLMDEPPPDDisaggregationUsedKey: Whether PD disaggregation was used.
 	LLMDEPPPDDisaggregationUsedKey = attribute.Key("llm_d.epp.pd.disaggregation_used")
 	// LLMDEPPPDPrefillPodAddressKey: Selected prefill pod address.
@@ -126,12 +182,37 @@ const (
 	LLMDEPPTokenProducerResultKey = attribute.Key("llm_d.epp.token_producer.result")
 	// LLMDEPPTokenProducerTokenCountKey: Token producer token count.
 	LLMDEPPTokenProducerTokenCountKey = attribute.Key("llm_d.epp.token_producer.token_count")
+	// LLMDEPPUtilizationEffectiveQueueKey: Queue depth including in-flight scrape-lag compensation, evaluated only for fresh metrics.
+	LLMDEPPUtilizationEffectiveQueueKey = attribute.Key("llm_d.epp.utilization.effective_queue")
+	// LLMDEPPUtilizationFailOpenKey: Whether every candidate had fresh metrics failing queue or KV limits and the original candidate list was returned.
+	LLMDEPPUtilizationFailOpenKey = attribute.Key("llm_d.epp.utilization.fail_open")
+	// LLMDEPPUtilizationKVLimitKey: Exclusive KV utilization limit including headroom.
+	LLMDEPPUtilizationKVLimitKey = attribute.Key("llm_d.epp.utilization.kv_limit")
+	// LLMDEPPUtilizationKVUsageKey: KV utilization fraction in the metrics snapshot.
+	LLMDEPPUtilizationKVUsageKey = attribute.Key("llm_d.epp.utilization.kv_usage")
+	// LLMDEPPUtilizationMetricsAgeMsKey: Age in milliseconds of the snapshot at the endpoint safety evaluation.
+	LLMDEPPUtilizationMetricsAgeMsKey = attribute.Key("llm_d.epp.utilization.metrics_age_ms")
+	// LLMDEPPUtilizationMetricsPresentKey: Whether the endpoint has a metrics snapshot.
+	LLMDEPPUtilizationMetricsPresentKey = attribute.Key("llm_d.epp.utilization.metrics_present")
+	// LLMDEPPUtilizationQueueLimitKey: Exclusive queue-depth limit including headroom.
+	LLMDEPPUtilizationQueueLimitKey = attribute.Key("llm_d.epp.utilization.queue_limit")
+	// LLMDEPPUtilizationReasonKey: Endpoint safety evaluation: accepted, missing_metrics, stale_metrics, queue_limit, kv_limit, or queue_and_kv_limit. Missing or stale metrics retain an unknown candidate; fresh-limit failures can be restored by fail-open fallback.
+	LLMDEPPUtilizationReasonKey = attribute.Key("llm_d.epp.utilization.reason")
+	// LLMDEPPUtilizationRunningRequestsKey: Running requests in the metrics snapshot.
+	LLMDEPPUtilizationRunningRequestsKey = attribute.Key("llm_d.epp.utilization.running_requests")
+	// LLMDEPPUtilizationStalenessLimitMsKey: Maximum snapshot age in milliseconds for evaluating queue and KV limits.
+	LLMDEPPUtilizationStalenessLimitMsKey = attribute.Key("llm_d.epp.utilization.staleness_limit_ms")
+	// LLMDEPPUtilizationWaitingRequestsKey: Waiting requests in the metrics snapshot.
+	LLMDEPPUtilizationWaitingRequestsKey = attribute.Key("llm_d.epp.utilization.waiting_requests")
 	// LLMDKVCacheBlockHitRatioKey: KV cache block hit ratio.
 	LLMDKVCacheBlockHitRatioKey = attribute.Key("llm_d.kv_cache.block_hit_ratio")
 	// LLMDKVCacheBlockKeysCountKey: KV cache block keys count.
 	LLMDKVCacheBlockKeysCountKey = attribute.Key("llm_d.kv_cache.block_keys.count")
 	// LLMDKVCacheBlocksFoundKey: KV cache blocks found.
 	LLMDKVCacheBlocksFoundKey = attribute.Key("llm_d.kv_cache.blocks_found")
+	// LLMDKVCacheEventsBatchTimestampKey: Engine event-batch timestamp in Unix seconds.
+	// This is not a GPU block creation timestamp or subscriber receive time.
+	LLMDKVCacheEventsBatchTimestampKey = attribute.Key("llm_d.kv_cache.events.batch_timestamp")
 	// LLMDKVCacheEventsEventCountKey: KV cache event batch count.
 	LLMDKVCacheEventsEventCountKey = attribute.Key("llm_d.kv_cache.events.event_count")
 	// LLMDKVCacheEventsPayloadSizeBytesKey: KV cache event payload size.
@@ -166,6 +247,38 @@ const (
 	LLMDKVCacheIndexWalkKeyCountKey = attribute.Key("llm_d.kv_cache.index.walk.key_count")
 	// LLMDKVCacheIndexWalkKeysPresentKey: KV cache index walk keys present.
 	LLMDKVCacheIndexWalkKeysPresentKey = attribute.Key("llm_d.kv_cache.index.walk.keys_present")
+	// LLMDKVCacheLifecycleBlocksByTierKey: JSON mapping of device tiers to contiguous prefix block counts.
+	LLMDKVCacheLifecycleBlocksByTierKey = attribute.Key("llm_d.kv_cache.lifecycle.blocks_by_tier")
+	// LLMDKVCacheLifecycleConfirmedBlocksKey: Contiguous engine-confirmed prefix blocks observed for one pod.
+	LLMDKVCacheLifecycleConfirmedBlocksKey = attribute.Key("llm_d.kv_cache.lifecycle.confirmed_blocks")
+	// LLMDKVCacheLifecycleEntriesKey: JSON PodEntry records including pod identifier, device tier, speculative flag, and cache group.
+	LLMDKVCacheLifecycleEntriesKey = attribute.Key("llm_d.kv_cache.lifecycle.entries")
+	// LLMDKVCacheLifecycleEventIndexKey: Zero-based event position within the parent engine event batch.
+	LLMDKVCacheLifecycleEventIndexKey = attribute.Key("llm_d.kv_cache.lifecycle.event_index")
+	// LLMDKVCacheLifecycleEventTypeKey: Engine event type associated with a block lifecycle operation.
+	LLMDKVCacheLifecycleEventTypeKey = attribute.Key("llm_d.kv_cache.lifecycle.event_type")
+	// LLMDKVCacheLifecycleKeyTypeKey: Namespace of block keys: engine or request.
+	LLMDKVCacheLifecycleKeyTypeKey = attribute.Key("llm_d.kv_cache.lifecycle.key_type")
+	// LLMDKVCacheLifecycleKeysKey: Ordered unsigned decimal block identities in a bounded chunk.
+	LLMDKVCacheLifecycleKeysKey = attribute.Key("llm_d.kv_cache.lifecycle.keys")
+	// LLMDKVCacheLifecycleMatchedBlocksKey: Contiguous prefix blocks observed for one pod.
+	LLMDKVCacheLifecycleMatchedBlocksKey = attribute.Key("llm_d.kv_cache.lifecycle.matched_blocks")
+	// LLMDKVCacheLifecycleOffsetKey: Zero-based offset of this chunk in its parent observation.
+	LLMDKVCacheLifecycleOffsetKey = attribute.Key("llm_d.kv_cache.lifecycle.offset")
+	// LLMDKVCacheLifecycleParentEngineKeyKey: Namespaced parent engine key for a store event, empty for a root.
+	LLMDKVCacheLifecycleParentEngineKeyKey = attribute.Key("llm_d.kv_cache.lifecycle.parent_engine_key")
+	// LLMDKVCacheLifecyclePhaseKey: Block lifecycle observation phase, including add, evict, query, remove_received, remove_forwarded, evict_resolved, and evict_unmapped.
+	LLMDKVCacheLifecyclePhaseKey = attribute.Key("llm_d.kv_cache.lifecycle.phase")
+	// LLMDKVCacheLifecyclePodKey: Pod identifier used by the index, requiring an external mapping to Pod UID and engine incarnation.
+	LLMDKVCacheLifecyclePodKey = attribute.Key("llm_d.kv_cache.lifecycle.pod")
+	// LLMDKVCacheLifecyclePodFilterKey: Pod identifiers allowed by the prefix query; empty means all pods.
+	LLMDKVCacheLifecyclePodFilterKey = attribute.Key("llm_d.kv_cache.lifecycle.pod_filter")
+	// LLMDKVCacheLifecycleReasonKey: Reason an engine event could not update the index.
+	LLMDKVCacheLifecycleReasonKey = attribute.Key("llm_d.kv_cache.lifecycle.reason")
+	// LLMDKVCacheLifecycleRelatedKeysKey: Request keys paired positionally with engine keys for an add mapping.
+	LLMDKVCacheLifecycleRelatedKeysKey = attribute.Key("llm_d.kv_cache.lifecycle.related_keys")
+	// LLMDKVCacheLifecycleTotalKey: Total key positions in the complete observation before chunking.
+	LLMDKVCacheLifecycleTotalKey = attribute.Key("llm_d.kv_cache.lifecycle.total")
 	// LLMDKVCacheLookupBlocksFoundKey: KV cache lookup blocks found.
 	LLMDKVCacheLookupBlocksFoundKey = attribute.Key("llm_d.kv_cache.lookup.blocks_found")
 	// LLMDKVCacheLookupCacheHitKey: KV cache lookup cache hit.
@@ -327,6 +440,121 @@ func LLMDEPPAPISurface(value string) attribute.KeyValue {
 	return LLMDEPPAPISurfaceKey.String(value)
 }
 
+// LLMDEPPDecisionAddEstimatedOutputTokens: Whether output token estimation is enabled.
+func LLMDEPPDecisionAddEstimatedOutputTokens(value bool) attribute.KeyValue {
+	return LLMDEPPDecisionAddEstimatedOutputTokensKey.Bool(value)
+}
+
+// LLMDEPPDecisionBlockSizeTokens: Tokens per prefix block in the producer's token units.
+func LLMDEPPDecisionBlockSizeTokens(value int) attribute.KeyValue {
+	return LLMDEPPDecisionBlockSizeTokensKey.Int(value)
+}
+
+// LLMDEPPDecisionBlocks: Number of blocks added by an approximate index update.
+func LLMDEPPDecisionBlocks(value int) attribute.KeyValue {
+	return LLMDEPPDecisionBlocksKey.Int(value)
+}
+
+// LLMDEPPDecisionCounter: Round-robin counter used to rotate an equal-score tier.
+func LLMDEPPDecisionCounter(value string) attribute.KeyValue {
+	return LLMDEPPDecisionCounterKey.String(value)
+}
+
+// LLMDEPPDecisionEndpoint: Endpoint identity on a routing decision event.
+func LLMDEPPDecisionEndpoint(value string) attribute.KeyValue {
+	return LLMDEPPDecisionEndpointKey.String(value)
+}
+
+// LLMDEPPDecisionEndpoints: Endpoint identities in a filter result or tied score tier.
+func LLMDEPPDecisionEndpoints(value []string) attribute.KeyValue {
+	return LLMDEPPDecisionEndpointsKey.StringSlice(value)
+}
+
+// LLMDEPPDecisionInflightPresent: Whether an in-flight load value was available at this read.
+func LLMDEPPDecisionInflightPresent(value bool) attribute.KeyValue {
+	return LLMDEPPDecisionInflightPresentKey.Bool(value)
+}
+
+// LLMDEPPDecisionInflightRequests: In-flight requests at the instrumented load read.
+func LLMDEPPDecisionInflightRequests(value int) attribute.KeyValue {
+	return LLMDEPPDecisionInflightRequestsKey.Int(value)
+}
+
+// LLMDEPPDecisionInflightTokens: In-flight tokens at the instrumented load read.
+func LLMDEPPDecisionInflightTokens(value int) attribute.KeyValue {
+	return LLMDEPPDecisionInflightTokensKey.Int(value)
+}
+
+// LLMDEPPDecisionInputTokens: Input token count used by the load estimator.
+func LLMDEPPDecisionInputTokens(value int) attribute.KeyValue {
+	return LLMDEPPDecisionInputTokensKey.Int(value)
+}
+
+// LLMDEPPDecisionMatchedBlocks: Matched blocks read by the filter.
+func LLMDEPPDecisionMatchedBlocks(value int) attribute.KeyValue {
+	return LLMDEPPDecisionMatchedBlocksKey.Int(value)
+}
+
+// LLMDEPPDecisionPrefixPresent: Whether prefix match information is present.
+func LLMDEPPDecisionPrefixPresent(value bool) attribute.KeyValue {
+	return LLMDEPPDecisionPrefixPresentKey.Bool(value)
+}
+
+// LLMDEPPDecisionPrefixScore: Prefix score read by the affinity filter.
+func LLMDEPPDecisionPrefixScore(value float64) attribute.KeyValue {
+	return LLMDEPPDecisionPrefixScoreKey.Float64(value)
+}
+
+// LLMDEPPDecisionProjectedRequestTokens: Current-request token projection, including output when configured.
+func LLMDEPPDecisionProjectedRequestTokens(value int) attribute.KeyValue {
+	return LLMDEPPDecisionProjectedRequestTokensKey.Int(value)
+}
+
+// LLMDEPPDecisionQueueThresholdTokens: Scorer normalization and clipping threshold.
+func LLMDEPPDecisionQueueThresholdTokens(value float64) attribute.KeyValue {
+	return LLMDEPPDecisionQueueThresholdTokensKey.Float64(value)
+}
+
+// LLMDEPPDecisionRequestTokensPresent: Whether the scorer read a current-request projection.
+func LLMDEPPDecisionRequestTokensPresent(value bool) attribute.KeyValue {
+	return LLMDEPPDecisionRequestTokensPresentKey.Bool(value)
+}
+
+// LLMDEPPDecisionScore: Unweighted endpoint score or tied weighted picker score.
+func LLMDEPPDecisionScore(value float64) attribute.KeyValue {
+	return LLMDEPPDecisionScoreKey.Float64(value)
+}
+
+// LLMDEPPDecisionSignalPresent: Whether the endpoint has the configured TTFT signal.
+func LLMDEPPDecisionSignalPresent(value bool) attribute.KeyValue {
+	return LLMDEPPDecisionSignalPresentKey.Bool(value)
+}
+
+// LLMDEPPDecisionSticky: Whether the endpoint meets the affinity threshold.
+func LLMDEPPDecisionSticky(value bool) attribute.KeyValue {
+	return LLMDEPPDecisionStickyKey.Bool(value)
+}
+
+// LLMDEPPDecisionTotalBlocks: Total indexed request blocks read by the filter.
+func LLMDEPPDecisionTotalBlocks(value int) attribute.KeyValue {
+	return LLMDEPPDecisionTotalBlocksKey.Int(value)
+}
+
+// LLMDEPPDecisionTotalTokens: Scorer token load before normalization and clipping.
+func LLMDEPPDecisionTotalTokens(value int) attribute.KeyValue {
+	return LLMDEPPDecisionTotalTokensKey.Int(value)
+}
+
+// LLMDEPPDecisionTTFTMs: Endpoint TTFT estimate used by the affinity load gate.
+func LLMDEPPDecisionTTFTMs(value float64) attribute.KeyValue {
+	return LLMDEPPDecisionTTFTMsKey.Float64(value)
+}
+
+// LLMDEPPDecisionUncachedInputTokens: Input token projection after prefix discount, before output.
+func LLMDEPPDecisionUncachedInputTokens(value int) attribute.KeyValue {
+	return LLMDEPPDecisionUncachedInputTokensKey.Int(value)
+}
+
 // LLMDEPPDisaggReason: Disaggregation reason.
 func LLMDEPPDisaggReason(value string) attribute.KeyValue {
 	return LLMDEPPDisaggReasonKey.String(value)
@@ -377,6 +605,21 @@ func LLMDEPPFilterFilteredEndpoints(value int) attribute.KeyValue {
 	return LLMDEPPFilterFilteredEndpointsKey.Int(value)
 }
 
+// LLMDEPPFilterMaxTTFTPenaltyMs: Configured maximum affinity TTFT penalty in milliseconds.
+func LLMDEPPFilterMaxTTFTPenaltyMs(value float64) attribute.KeyValue {
+	return LLMDEPPFilterMaxTTFTPenaltyMsKey.Float64(value)
+}
+
+// LLMDEPPFilterName: Filter plugin instance associated with the retained endpoints.
+func LLMDEPPFilterName(value string) attribute.KeyValue {
+	return LLMDEPPFilterNameKey.String(value)
+}
+
+// LLMDEPPFilterPeakPrefillThroughput: Configured throughput used to convert in-flight tokens to TTFT.
+func LLMDEPPFilterPeakPrefillThroughput(value float64) attribute.KeyValue {
+	return LLMDEPPFilterPeakPrefillThroughputKey.Float64(value)
+}
+
 // LLMDEPPFilterStickyEndpoints: The number of endpoints meeting the affinity threshold.
 func LLMDEPPFilterStickyEndpoints(value int) attribute.KeyValue {
 	return LLMDEPPFilterStickyEndpointsKey.Int(value)
@@ -385,6 +628,16 @@ func LLMDEPPFilterStickyEndpoints(value int) attribute.KeyValue {
 // LLMDEPPFilterTTFTPenaltyMs: The TTFT penalty the load gate measured, in milliseconds.
 func LLMDEPPFilterTTFTPenaltyMs(value float64) attribute.KeyValue {
 	return LLMDEPPFilterTTFTPenaltyMsKey.Float64(value)
+}
+
+// LLMDEPPFilterTTFTSource: Configured affinity load-gate TTFT signal.
+func LLMDEPPFilterTTFTSource(value string) attribute.KeyValue {
+	return LLMDEPPFilterTTFTSourceKey.String(value)
+}
+
+// LLMDEPPFilterType: Filter plugin type associated with the retained endpoints.
+func LLMDEPPFilterType(value string) attribute.KeyValue {
+	return LLMDEPPFilterTypeKey.String(value)
 }
 
 // LLMDEPPPDDisaggregationUsed: Whether PD disaggregation was used.
@@ -537,6 +790,61 @@ func LLMDEPPTokenProducerTokenCount(value int) attribute.KeyValue {
 	return LLMDEPPTokenProducerTokenCountKey.Int(value)
 }
 
+// LLMDEPPUtilizationEffectiveQueue: Queue depth including in-flight scrape-lag compensation, evaluated only for fresh metrics.
+func LLMDEPPUtilizationEffectiveQueue(value int) attribute.KeyValue {
+	return LLMDEPPUtilizationEffectiveQueueKey.Int(value)
+}
+
+// LLMDEPPUtilizationFailOpen: Whether every candidate had fresh metrics failing queue or KV limits and the original candidate list was returned.
+func LLMDEPPUtilizationFailOpen(value bool) attribute.KeyValue {
+	return LLMDEPPUtilizationFailOpenKey.Bool(value)
+}
+
+// LLMDEPPUtilizationKVLimit: Exclusive KV utilization limit including headroom.
+func LLMDEPPUtilizationKVLimit(value float64) attribute.KeyValue {
+	return LLMDEPPUtilizationKVLimitKey.Float64(value)
+}
+
+// LLMDEPPUtilizationKVUsage: KV utilization fraction in the metrics snapshot.
+func LLMDEPPUtilizationKVUsage(value float64) attribute.KeyValue {
+	return LLMDEPPUtilizationKVUsageKey.Float64(value)
+}
+
+// LLMDEPPUtilizationMetricsAgeMs: Age in milliseconds of the snapshot at the endpoint safety evaluation.
+func LLMDEPPUtilizationMetricsAgeMs(value float64) attribute.KeyValue {
+	return LLMDEPPUtilizationMetricsAgeMsKey.Float64(value)
+}
+
+// LLMDEPPUtilizationMetricsPresent: Whether the endpoint has a metrics snapshot.
+func LLMDEPPUtilizationMetricsPresent(value bool) attribute.KeyValue {
+	return LLMDEPPUtilizationMetricsPresentKey.Bool(value)
+}
+
+// LLMDEPPUtilizationQueueLimit: Exclusive queue-depth limit including headroom.
+func LLMDEPPUtilizationQueueLimit(value float64) attribute.KeyValue {
+	return LLMDEPPUtilizationQueueLimitKey.Float64(value)
+}
+
+// LLMDEPPUtilizationReason: Endpoint safety evaluation: accepted, missing_metrics, stale_metrics, queue_limit, kv_limit, or queue_and_kv_limit. Missing or stale metrics retain an unknown candidate; fresh-limit failures can be restored by fail-open fallback.
+func LLMDEPPUtilizationReason(value string) attribute.KeyValue {
+	return LLMDEPPUtilizationReasonKey.String(value)
+}
+
+// LLMDEPPUtilizationRunningRequests: Running requests in the metrics snapshot.
+func LLMDEPPUtilizationRunningRequests(value int) attribute.KeyValue {
+	return LLMDEPPUtilizationRunningRequestsKey.Int(value)
+}
+
+// LLMDEPPUtilizationStalenessLimitMs: Maximum snapshot age in milliseconds for evaluating queue and KV limits.
+func LLMDEPPUtilizationStalenessLimitMs(value float64) attribute.KeyValue {
+	return LLMDEPPUtilizationStalenessLimitMsKey.Float64(value)
+}
+
+// LLMDEPPUtilizationWaitingRequests: Waiting requests in the metrics snapshot.
+func LLMDEPPUtilizationWaitingRequests(value int) attribute.KeyValue {
+	return LLMDEPPUtilizationWaitingRequestsKey.Int(value)
+}
+
 // LLMDKVCacheBlockHitRatio: KV cache block hit ratio.
 func LLMDKVCacheBlockHitRatio(value float64) attribute.KeyValue {
 	return LLMDKVCacheBlockHitRatioKey.Float64(value)
@@ -550,6 +858,11 @@ func LLMDKVCacheBlockKeysCount(value int) attribute.KeyValue {
 // LLMDKVCacheBlocksFound: KV cache blocks found.
 func LLMDKVCacheBlocksFound(value int) attribute.KeyValue {
 	return LLMDKVCacheBlocksFoundKey.Int(value)
+}
+
+// LLMDKVCacheEventsBatchTimestamp: Engine event-batch timestamp in Unix seconds.
+func LLMDKVCacheEventsBatchTimestamp(value float64) attribute.KeyValue {
+	return LLMDKVCacheEventsBatchTimestampKey.Float64(value)
 }
 
 // LLMDKVCacheEventsEventCount: KV cache event batch count.
@@ -635,6 +948,86 @@ func LLMDKVCacheIndexWalkKeyCount(value int) attribute.KeyValue {
 // LLMDKVCacheIndexWalkKeysPresent: KV cache index walk keys present.
 func LLMDKVCacheIndexWalkKeysPresent(value int) attribute.KeyValue {
 	return LLMDKVCacheIndexWalkKeysPresentKey.Int(value)
+}
+
+// LLMDKVCacheLifecycleBlocksByTier: JSON mapping of device tiers to contiguous prefix block counts.
+func LLMDKVCacheLifecycleBlocksByTier(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleBlocksByTierKey.String(value)
+}
+
+// LLMDKVCacheLifecycleConfirmedBlocks: Contiguous engine-confirmed prefix blocks observed for one pod.
+func LLMDKVCacheLifecycleConfirmedBlocks(value int) attribute.KeyValue {
+	return LLMDKVCacheLifecycleConfirmedBlocksKey.Int(value)
+}
+
+// LLMDKVCacheLifecycleEntries: JSON PodEntry records including pod identifier, device tier, speculative flag, and cache group.
+func LLMDKVCacheLifecycleEntries(value []string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleEntriesKey.StringSlice(value)
+}
+
+// LLMDKVCacheLifecycleEventIndex: Zero-based event position within the parent engine event batch.
+func LLMDKVCacheLifecycleEventIndex(value int) attribute.KeyValue {
+	return LLMDKVCacheLifecycleEventIndexKey.Int(value)
+}
+
+// LLMDKVCacheLifecycleEventType: Engine event type associated with a block lifecycle operation.
+func LLMDKVCacheLifecycleEventType(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleEventTypeKey.String(value)
+}
+
+// LLMDKVCacheLifecycleKeyType: Namespace of block keys: engine or request.
+func LLMDKVCacheLifecycleKeyType(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleKeyTypeKey.String(value)
+}
+
+// LLMDKVCacheLifecycleKeys: Ordered unsigned decimal block identities in a bounded chunk.
+func LLMDKVCacheLifecycleKeys(value []string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleKeysKey.StringSlice(value)
+}
+
+// LLMDKVCacheLifecycleMatchedBlocks: Contiguous prefix blocks observed for one pod.
+func LLMDKVCacheLifecycleMatchedBlocks(value int) attribute.KeyValue {
+	return LLMDKVCacheLifecycleMatchedBlocksKey.Int(value)
+}
+
+// LLMDKVCacheLifecycleOffset: Zero-based offset of this chunk in its parent observation.
+func LLMDKVCacheLifecycleOffset(value int) attribute.KeyValue {
+	return LLMDKVCacheLifecycleOffsetKey.Int(value)
+}
+
+// LLMDKVCacheLifecycleParentEngineKey: Namespaced parent engine key for a store event, empty for a root.
+func LLMDKVCacheLifecycleParentEngineKey(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleParentEngineKeyKey.String(value)
+}
+
+// LLMDKVCacheLifecyclePhase: Block lifecycle observation phase, including add, evict, query, remove_received, remove_forwarded, evict_resolved, and evict_unmapped.
+func LLMDKVCacheLifecyclePhase(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecyclePhaseKey.String(value)
+}
+
+// LLMDKVCacheLifecyclePod: Pod identifier used by the index, requiring an external mapping to Pod UID and engine incarnation.
+func LLMDKVCacheLifecyclePod(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecyclePodKey.String(value)
+}
+
+// LLMDKVCacheLifecyclePodFilter: Pod identifiers allowed by the prefix query; empty means all pods.
+func LLMDKVCacheLifecyclePodFilter(value []string) attribute.KeyValue {
+	return LLMDKVCacheLifecyclePodFilterKey.StringSlice(value)
+}
+
+// LLMDKVCacheLifecycleReason: Reason an engine event could not update the index.
+func LLMDKVCacheLifecycleReason(value string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleReasonKey.String(value)
+}
+
+// LLMDKVCacheLifecycleRelatedKeys: Request keys paired positionally with engine keys for an add mapping.
+func LLMDKVCacheLifecycleRelatedKeys(value []string) attribute.KeyValue {
+	return LLMDKVCacheLifecycleRelatedKeysKey.StringSlice(value)
+}
+
+// LLMDKVCacheLifecycleTotal: Total key positions in the complete observation before chunking.
+func LLMDKVCacheLifecycleTotal(value int) attribute.KeyValue {
+	return LLMDKVCacheLifecycleTotalKey.Int(value)
 }
 
 // LLMDKVCacheLookupBlocksFound: KV cache lookup blocks found.
